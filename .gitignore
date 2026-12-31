@@ -41,6 +41,7 @@ benchmarks/browser*.json
 !tests/vectors/*.rgba
 !tests/vectors/*.bin
 !docs/figures/*.png
+!docs/assets/*.webp
 
 # OS & Editor
 .DS_Store

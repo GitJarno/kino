@@ -18,6 +18,10 @@ Its lossless **KNL4** profile packs a **4,972-byte** quantized neural model dire
 
 **First live deployment:** [kinoon.fi](https://kinoon.fi) is the first known website serving `.kino` images in production (heroes, posters, and transparent wordmarks over WebGPU, with automatic native fallback).
 
+<p align="center">
+  <img src="docs/assets/visual-comparison.webp" alt="Identical bit-exact pixels across PNG, AVIF, WebP, JPEG XL, and .kino on three CC0 photographs" width="100%">
+</p>
+
 ---
 
 ## Results across 49 public photographs
