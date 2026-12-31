@@ -16,6 +16,8 @@
 
 Its lossless **KNL4** profile packs a **4,972-byte** quantized neural model directly into the header and decodes four horizontal row bands in parallel using a **7,969-byte** (Brotli) JavaScript + WebAssembly SIMD decoder — with **no GPU, no external weights, and zero pixel error** (`MSE = 0, PSNR = ∞`). Alongside lossless delivery, Kino includes **KNP3**, an experimental progressive lossy neural + flat-palette profile with a Rust reference CLI and WebGPU decoder.
 
+**First live deployment:** [kinoon.fi](https://kinoon.fi) is the first known website serving `.kino` images in production (heroes, posters, and transparent wordmarks over WebGPU, with automatic native fallback).
+
 ---
 
 ## Results across 49 public photographs
