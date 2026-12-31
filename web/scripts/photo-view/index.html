@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-result="pending">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@JS_HASH@@' 'wasm-unsafe-eval'; style-src 'sha256-@@CSS_HASH@@'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Kino · Pixel comparison</title>
+<link rel="icon" href="data:,">
+<style>@@CSS@@</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">.kino</div>
+  <small>@@WIDTH@@ × @@HEIGHT@@ &nbsp; / &nbsp; RGBA8</small>
+</header>
+<div class="headline">
+  <h1>@@RATE@@ <i>@@DIRECTION@@</i></h1>
+  <dl class="sizes">
+    <div><dt>@@FORMAT@@ file</dt><dd><a id="native-file" download="comparison.@@EXT@@">@@NATIVE@@ B</a></dd></div>
+    <div><dt>Kino file</dt><dd class="kino"><a id="kino-file" download="comparison.kino">@@KINO@@ B</a></dd></div>
+  </dl>
+</div>
+<p id="note" role="status"></p>
+<figure id="figure" hidden>
+  <div id="frame" tabindex="0" role="region" aria-label="Photograph, scrollable at full size">
+    <div id="board">
+      <canvas id="photo" width="@@WIDTH@@" height="@@HEIGHT@@" role="img" aria-label="@@ALT@@"></canvas>
+      <span id="divider" aria-hidden="true"></span>
+    </div>
+  </div>
+  <fieldset id="tools" aria-label="Compare the files" disabled>
+    <div class="row">
+      <div class="modes">
+        <button type="button" data-mode="left" id="left">@@FORMAT@@</button>
+        <button type="button" data-mode="mix">Split</button>
+        <button type="button" data-mode="right">Kino</button>
+        <button type="button" data-mode="diff">Difference</button>
+        <button type="button" data-mode="reference" id="reference" hidden>Reference PNG</button>
+      </div>
+      <div class="wipe">
+        <input id="split" type="range" min="0" max="100" value="50" aria-label="Move the dividing line" step="1">
+        <button type="button" id="zoom" aria-pressed="false">100%</button>
+      </div>
+    </div>
+  </fieldset>
+  <figcaption class="mono" id="view" aria-live="polite"></figcaption>
+</figure>
+<div id="count" role="status">Decoding both files…</div>
+<p id="prooftext"></p>
+<noscript>Enable JavaScript to decode the embedded images and count pixel differences offline.</noscript>
+<details>
+  <summary>What was measured</summary>
+  <p>These are file sizes for one example. The comparison excludes HTML and decoder bytes.
+  Both files passed a full RGBA comparison with the source at build time.
+  This page decodes them again using the browser’s native image decoder and the Kino KNL4 WebAssembly decoder.</p>
+  <p>Every pixel with a difference in any channel counts once. The difference view multiplies absolute channel errors by 16.
+  At 100%, each source pixel occupies one CSS pixel. Use the underlined file sizes to save the originals.
+  You can also <a id="png-file" download="reference.png">save the reference PNG</a>.</p>
+  <small>SHA-256 of the reference pixels</small>
+  <code>@@HASH@@</code>
+</details>
+<footer><span>@@CREDIT@@</span><span>Kino · Offline comparison</span></footer>
+</main>
+<script type="application/json" id="proof">@@PROOF@@</script>
+<script>@@JS@@</script>
+</body>
+</html>

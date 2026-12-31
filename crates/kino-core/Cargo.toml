@@ -1,0 +1,23 @@
+[package]
+name = "kino-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description.workspace = true
+publish = false
+
+[dev-dependencies]
+# Tests also compare threaded with single-threaded decoding.
+kino-core = { path = ".", features = ["parallel"] }
+
+[features]
+default = []
+# Uses the platform's square root. Output is identical to the no_std build.
+std = []
+# Decodes tiles, detail lanes and pixel rows on scoped threads. Output is identical to one thread.
+parallel = ["std"]
+
+[lints]
+workspace = true

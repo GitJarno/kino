@@ -1,0 +1,6 @@
+# Encoder and trainer. Decoding with spec_codec.py needs NumPy only.
+numpy>=2.0
+torch>=2.6
+Pillow>=11.0
+numba>=0.61  # optional: compiles the palette and alpha coder, hundreds of times faster than plain Python
+modal>=1.0  # optional: only for modal_app.py

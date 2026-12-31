@@ -1,0 +1,4 @@
+# The repository ignores these types elsewhere; the vectors belong in version control.
+!*.kino
+!*.rgba
+!*.bin

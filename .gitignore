@@ -1,0 +1,54 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Python / Trainer artifacts
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Web SDK
+node_modules/
+dist/
+.cache/
+
+# Environment & secrets
+.env
+.env.*
+
+# Benchmark runs & temporary media / state dumps
+benchmarks/results/
+benchmarks/tables/
+benchmarks/browser*.json
+*.kstate
+*.i32
+*.rgba
+*.raw
+*.kgs1
+*.pt
+*.png
+*.jpg
+*.jpeg
+*.avif
+*.webp
+*.jxl
+*.kino
+
+# Explicitly tracked conformance vectors and documentation figures
+!tests/vectors/*.kino
+!tests/vectors/*.rgba
+!tests/vectors/*.bin
+!docs/figures/*.png
+
+# OS & Editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Local Metal build and device validation
+/trainer/metrics.metallib
+/trainer/fit.json
+/benchmark.json

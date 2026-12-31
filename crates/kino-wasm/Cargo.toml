@@ -1,0 +1,23 @@
+[package]
+name = "kino-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "WebAssembly module that decodes .kino (KNP3) images"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kino-core = { path = "../kino-core" }
+spin = { version = "0.12", default-features = false, features = ["mutex", "spin_mutex"] }
+
+# About 2 KB smaller than dlmalloc after Brotli. The decoder hardly ever grows a buffer.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+talc = { version = "5.2", default-features = false, features = ["disable-realloc-in-place"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kino-core",
+    "crates/kino-wasm",
+    "crates/kino-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Reference Rust implementation of the .kino web image format (KNP3 progressive neural & KNL1 lossless)"
+repository = "https://github.com/GitJarno/kino"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# Size first: used for the WebAssembly module. "s" comes out smaller and faster than "z" here.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Speed first: used for the command-line tool.
+[profile.release-fast]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = true
+
+# The tests decode whole images, so the codec itself is optimised in test builds.
+# Overflow checks stay on: arithmetic that could overflow on hostile input must fail a test.
+[profile.dev.package.kino-core]
+opt-level = 2

@@ -1,0 +1,43 @@
+{
+  "name": "kino-web-sdk",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Kino (.kino) web image decoder SDK — KNL4/KNL3 parallel WASM SIMD lossless and KNP3 WebGPU progressive",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GitJarno/kino.git",
+    "directory": "web"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./tables": "./src/tables.js",
+    "./parser": "./src/parser.js",
+    "./flat": "./src/flat.js",
+    "./wgsl-entropy": "./src/wgsl-entropy.js",
+    "./wgsl-synth": "./src/wgsl-synth.js",
+    "./decoder": "./src/decoder.js",
+    "./lossless": "./src/lossless.js",
+    "./encode-lossless": "./src/encode-lossless.js",
+    "./display-lossless": "./src/display-lossless.js",
+    "./display-native": "./src/display-native.js",
+    "./learned": "./src/learned.js",
+    "./display-learned": "./src/display-learned.js",
+    "./parallel": "./src/parallel.js",
+    "./display-parallel": "./src/display-parallel.js",
+    "./alpha": "./src/alpha.js",
+    "./encode-alpha": "./src/encode-alpha.js",
+    "./display-alpha": "./src/display-alpha.js"
+  },
+  "files": [
+    "src/"
+  ],
+  "scripts": {
+    "test": "node test/verify.mjs",
+    "test:unit": "node test/unit.mjs && node --test test/*.test.mjs",
+    "size": "node scripts/size.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

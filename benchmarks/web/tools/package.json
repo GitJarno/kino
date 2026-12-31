@@ -1,0 +1,19 @@
+{
+  "name": "kino-photo-tools",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Optional tools for building and measuring exact web photographs",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "esbuild": "0.28.1",
+    "playwright": "1.59.1",
+    "sharp": "0.35.5"
+  },
+  "overrides": {
+    "semver": "7.8.5",
+    "tslib": "2.8.1"
+  }
+}

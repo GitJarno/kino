@@ -1,0 +1,19 @@
+Kino
+
+The differentiable SSIMULACRA2 implementation in trainer/psy.py and
+the corresponding GPU kernels in trainer/metrics.metal adapt metric
+components from the JPEG XL project. The training code uses the
+published weights and a finite approximation of the Gaussian blur.
+Copyright (c) the JPEG XL Project Authors. All rights reserved.
+See LICENSES/libjxl-BSD-3-Clause.txt for the copyright, terms and disclaimer.
+Reference implementations
+https://github.com/libjxl/libjxl/blob/v0.11.1/tools/ssimulacra2.cc
+https://github.com/libjxl/libjxl/blob/v0.11.1/tools/gauss_blur.cc#L416
+
+The Rust WebAssembly decoder in crates/kino-wasm/pkg includes third-party
+software. See crates/kino-wasm/pkg/THIRD_PARTY_NOTICES.txt.
+
+Kino's learned lossless WebAssembly components are built from the C sources
+in this distribution. web/scripts/knl3/build.sh builds the encoder
+encode.wasm and embeds the SIMD decoder in web/src/knl3-kernel.js.
+Kino's Apache License 2.0 covers that code.

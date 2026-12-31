@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>.kino · Interactive Browser Decoder Demo</title>
+<style>
+  :root {
+    --bg: #000000;
+    --panel: #131313;
+    --border: rgba(244, 243, 239, 0.14);
+    --text: #f4f3ef;
+    --muted: #a9a8a2;
+    --accent: #8fe3ff;
+    --accent-dim: #0b1e30;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Red Hat Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; max-width: 70rem; padding: 3rem 1.5rem 4rem;
+    color: var(--text); background: var(--bg); font: 1rem/1.55 var(--sans);
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 1rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font: 900 clamp(2.4rem, 6vw, 3.6rem)/1 var(--sans); letter-spacing: -.045em; }
+  .subtitle { margin: .4rem 0 0; color: var(--muted); font-size: .95rem; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1.5rem; }
+  button, label.upload {
+    padding: .6rem 1rem; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font: 600 .9rem/1 var(--sans);
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  button:hover, label.upload:hover { border-color: rgba(244, 243, 239, 0.45); }
+  button.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+  label.upload input { display: none; }
+  #meta {
+    margin: 1.25rem 0 0; padding: .9rem 1.1rem; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--border);
+    font: .85rem/1.6 var(--mono); color: #d2d1cb; overflow-wrap: anywhere;
+  }
+  #meta strong { color: var(--accent); }
+  #stages {
+    margin-top: 1.5rem; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.25rem;
+  }
+  figure {
+    margin: 0; padding: 1rem; border-radius: 14px;
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  figcaption { margin-top: .7rem; font: .82rem/1.5 var(--mono); color: var(--muted); }
+  canvas {
+    display: block; width: 100%; height: auto; border-radius: 8px; image-rendering: pixelated;
+    background: repeating-conic-gradient(#1c1c1c 0 25%, #0b0b0b 0 50%) 0 0 / 16px 16px;
+  }
+</style>
+<main>
+  <header>
+    <div>
+      <h1>.kino</h1>
+      <p class="subtitle">Local browser decoder demo — KNL4 (lossless 4-band WASM SIMD) &amp; KNP3 (progressive WebGPU/WASM). Files stay in your browser.</p>
+    </div>
+  </header>
+
+  <div class="controls" role="toolbar" aria-label="Sample files">
+    <button id="btn-knl4" class="active" type="button">KNL4 · Lossless 4-Band (257×129)</button>
+    <button id="btn-knl3" type="button">KNL3 · Learned Lossless (67×47)</button>
+    <button id="btn-knp3" type="button">KNP3 · Progressive Neural (64×48)</button>
+    <label class="upload">Open local .kino…<input id="picker" type="file" accept=".kino"></label>
+  </div>
+
+  <p id="meta" role="status">Serve the repository over localhost (e.g. <code>python3 -m http.server 8000</code>) to run this demo.</p>
+  <section id="stages" aria-label="Decoded output"></section>
+</main>
+<script type="module">
+  const meta = document.querySelector("#meta");
+  const stages = document.querySelector("#stages");
+  const picker = document.querySelector("#picker");
+  const buttons = {
+    knl4: document.querySelector("#btn-knl4"),
+    knl3: document.querySelector("#btn-knl3"),
+    knp3: document.querySelector("#btn-knp3"),
+  };
+
+  async function sha256Hex(bytes) {
+    if (!crypto?.subtle) return "(requires secure context / localhost)";
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function appendCanvas(rgba, width, height, captionText, colorSpace = "srgb") {
+    const figure = document.createElement("figure");
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const image = new ImageData(new Uint8ClampedArray(rgba), width, height, { colorSpace });
+    canvas.getContext("2d", { colorSpace }).putImageData(image, 0, 0);
+    const caption = document.createElement("figcaption");
+    caption.textContent = captionText;
+    figure.append(canvas, caption);
+    stages.append(figure);
+  }
+
+  try {
+    const [
+      { KinoDecoder, parseHeader, HEADER_SIZE, MODE_FLAT },
+      { decodeParallel },
+      { decodeLossless: decodeLearned },
+      { decodeLossless: decodeKnl1 },
+    ] = await Promise.all([
+      import("./src/index.js"),
+      import("./src/parallel.js"),
+      import("./src/learned.js"),
+      import("./src/lossless.js"),
+    ]);
+
+    let knp3Decoder = null;
+    async function getKnp3() {
+      if (!knp3Decoder) {
+        knp3Decoder = await KinoDecoder.create({ wasmUrl: "../crates/kino-wasm/pkg/kino_wasm.wasm" });
+      }
+      return knp3Decoder;
+    }
+
+    async function decodeBytes(name, bytes) {
+      stages.replaceChildren();
+      meta.textContent = `Decoding ${name}…`;
+      const magic = new TextDecoder().decode(bytes.subarray(0, 4));
+      const t0 = performance.now();
+
+      try {
+        if (magic === "KNL4") {
+          const { width, height, rgba } = decodeParallel(bytes);
+          const ms = (performance.now() - t0).toFixed(2);
+          const hash = await sha256Hex(rgba);
+          appendCanvas(rgba, width, height, `KNL4 Exact RGBA · ${width}×${height} · ${bytes.length.toLocaleString()} B · 4 bands`);
+          meta.innerHTML = `<strong>${magic}</strong> · ${name} · ${width}×${height} · ${bytes.length.toLocaleString()} bytes · WASM SIMD decode in <strong>${ms} ms</strong><br>RGBA SHA-256: <code>${hash}</code>`;
+        } else if (magic === "KNL3") {
+          const { width, height, rgba } = decodeLearned(bytes);
+          const ms = (performance.now() - t0).toFixed(2);
+          const hash = await sha256Hex(rgba);
+          appendCanvas(rgba, width, height, `KNL3 Exact RGBA · ${width}×${height} · ${bytes.length.toLocaleString()} B`);
+          meta.innerHTML = `<strong>${magic}</strong> · ${name} · ${width}×${height} · ${bytes.length.toLocaleString()} bytes · WASM SIMD decode in <strong>${ms} ms</strong><br>RGBA SHA-256: <code>${hash}</code>`;
+        } else if (magic === "KNL1") {
+          const { width, height, rgba } = decodeKnl1(bytes);
+          const ms = (performance.now() - t0).toFixed(2);
+          const hash = await sha256Hex(rgba);
+          appendCanvas(rgba, width, height, `KNL1 Exact RGBA · ${width}×${height} · ${bytes.length.toLocaleString()} B`);
+          meta.innerHTML = `<strong>${magic}</strong> · ${name} · ${width}×${height} · ${bytes.length.toLocaleString()} bytes · Pure JS decode in <strong>${ms} ms</strong><br>RGBA SHA-256: <code>${hash}</code>`;
+        } else if (magic === "KNP3") {
+          const decoder = await getKnp3();
+          const h = parseHeader(bytes.subarray(0, HEADER_SIZE));
+          if (bytes.length > 16 * 1024 * 1024 || h.width * h.height > 8_000_000) {
+            throw new Error("Choose a file up to 16 MiB and 8 megapixels for this demo.");
+          }
+          const sizes = [h.stage1End, h.stage2End, bytes.length];
+          const labels = ["Stage 1 · Coarse", "Stage 2 · Low frequency", "Stage 3 · Final"];
+          const colorSpace = h.primaries === 1 ? "display-p3" : "srgb";
+          const stream = new Blob([bytes]).stream();
+          let lastRgba = null;
+          await decoder.decodeProgressive(stream, ({ stage, width, height, rgba }) => {
+            lastRgba = rgba;
+            appendCanvas(rgba, width, height, `${labels[stage - 1]} · ${sizes[stage - 1].toLocaleString()} B`, colorSpace);
+          });
+          const ms = (performance.now() - t0).toFixed(2);
+          const backend = h.mode === MODE_FLAT ? "JavaScript (flat)" : decoder.backend;
+          const hash = lastRgba ? await sha256Hex(lastRgba) : "";
+          meta.innerHTML = `<strong>${magic}</strong> · ${name} · ${h.width}×${h.height} · ${bytes.length.toLocaleString()} bytes · ${backend} in <strong>${ms} ms</strong><br>Final RGBA SHA-256: <code>${hash}</code>`;
+        } else {
+          throw new Error(`Unsupported profile magic "${magic}". Expected KNL4, KNL3, KNL1, or KNP3.`);
+        }
+      } catch (err) {
+        stages.replaceChildren();
+        meta.textContent = `Cannot decode ${name}: ${err.message}`;
+      }
+    }
+
+    async function loadSample(key, relPath) {
+      for (const [k, btn] of Object.entries(buttons)) btn.classList.toggle("active", k === key);
+      const res = await fetch(relPath);
+      if (!res.ok) throw new Error(`Failed to fetch ${relPath} (${res.status}).`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      await decodeBytes(relPath.split("/").pop(), bytes);
+    }
+
+    buttons.knl4.onclick = () => loadSample("knl4", "../tests/vectors/web/knl4_257x129.kino");
+    buttons.knl3.onclick = () => loadSample("knl3", "../tests/vectors/web/knl3_67x47.kino");
+    buttons.knp3.onclick = () => loadSample("knp3", "../tests/vectors/u3_64x48.kino");
+    picker.onchange = async () => {
+      if (!picker.files.length) return;
+      for (const btn of Object.values(buttons)) btn.classList.remove("active");
+      const file = picker.files[0];
+      await decodeBytes(file.name, new Uint8Array(await file.arrayBuffer()));
+    };
+
+    await loadSample("knl4", "../tests/vectors/web/knl4_257x129.kino");
+  } catch (err) {
+    meta.textContent = `Cannot start demo. Serve the repo over localhost in a modern browser. ${err.message}`;
+  }
+</script>
+</html>

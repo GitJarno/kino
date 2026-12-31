@@ -1,0 +1,20 @@
+[package]
+name = "kino-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Command-line tool for .kino (KNP3) images"
+publish = false
+
+[[bin]]
+name = "kino"
+path = "src/main.rs"
+
+[dependencies]
+kino-core = { path = "../kino-core", features = ["parallel"] }
+png = "0.18"
+
+[lints]
+workspace = true

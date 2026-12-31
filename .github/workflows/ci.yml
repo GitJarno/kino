@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test Rust workspace and CLI
+        run: |
+          cargo test --workspace --locked
+          cargo build --locked --profile release-fast -p kino-cli
+          ./target/release-fast/kino verify tests/vectors/u3_64x48.kino
+          ./target/release-fast/kino decode tests/vectors/u3_64x48.kino out.png
+      - name: Test Web SDK and bundled WebAssembly decoders
+        run: |
+          cmp LICENSE web/LICENSE
+          npm --prefix web run test:unit
+          node web/scripts/knl3/verify-build.mjs
+          node web/scripts/knl3/vectors.mjs
+          node web/scripts/knl3/checks.mjs
+          node crates/kino-wasm/tests/smoke.mjs
+      - name: Verify fresh WebAssembly builds against the same vectors
+        run: |
+          bash web/scripts/knl3/build.sh
+          node web/scripts/knl3/verify-build.mjs
+          node web/scripts/knl3/vectors.mjs
+          node web/scripts/knl3/checks.mjs
+          node --test web/test/learned.test.mjs
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release -p kino-wasm --target wasm32-unknown-unknown
+          node crates/kino-wasm/tests/smoke.mjs target/wasm32-unknown-unknown/release/kino_wasm.wasm
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify archived KNP3 BD-rate results
+        run: |
+          python -m pip install 'numpy>=2' 'Pillow>=11'
+          python benchmarks/check_results.py
+
+  public-benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Replay Kodak 24 and GB82 25 evidence without npm packages
+        run: |
+          node benchmarks/web/review.mjs
+          node --test benchmarks/web/scorecard/review.test.mjs
+          node --test benchmarks/web/open/*.test.mjs benchmarks/web/wire/counter.test.mjs benchmarks/web/{stats,alpha-reference}.test.mjs
+          node benchmarks/web/open/audit.mjs benchmarks/web/evidence/kodak-preflight.json.br benchmarks/web/evidence/kodak.json.br > /dev/null
+          node benchmarks/web/wire/report.mjs benchmarks/web/evidence/wire-kodak.json.br > /dev/null
+          node benchmarks/web/scorecard/repeat-jxl.mjs check benchmarks/web/evidence/jxl-ten.json
+          node benchmarks/web/scorecard/gb82.mjs
+          python3 -B -I -S benchmarks/web/scorecard/check_kodak.py
+          python3 -B -I -S benchmarks/web/scorecard/check_wire.py
+      - name: Exercise optional photo packaging tools
+        env:
+          NODE_PATH: ${{ github.workspace }}/benchmarks/web/tools/node_modules
+        run: |
+          npm ci --prefix benchmarks/web/tools --no-audit --no-fund
+          node -e "require('sharp'); require('esbuild'); require('playwright')"
+          node --test web/test/{prepare,compare}-photo.test.mjs
