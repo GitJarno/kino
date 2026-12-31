@@ -42,6 +42,7 @@ export function verifyGb82(expectedSha = GB82_SHA256) {
     if (knl3 < jxl) wins.jxl++;
   }
   const firefox = {};
+  const avifBreakdown = { ycgco: { exact: 0, total: 0 }, conventionalBest: { exact: 0, total: 0 } };
   same(data.report.scenes.length, 25);
   for (const scene of data.report.scenes) {
     for (const [arm, res] of Object.entries(scene.arms)) {
@@ -49,11 +50,14 @@ export function verifyGb82(expectedSha = GB82_SHA256) {
       firefox[arm].total++;
       if (res.exact) firefox[arm].exact++;
     }
+    const bucket = scene.arms.conventional ? avifBreakdown.ycgco : avifBreakdown.conventionalBest;
+    bucket.total++;
+    if (scene.arms.avif.exact) bucket.exact++;
   }
   const savings = Object.fromEntries(
     ["png", "avif", "webp", "jxl"].map(k => [k, 1 - totals.knl3 / totals[k]])
   );
-  return { sha256, browser: data.report.browser, photos: 25, totals, wins, savings, firefox };
+  return { sha256, browser: data.report.browser, photos: 25, totals, wins, savings, firefox, avifBreakdown };
 }
 
 export function verifyScreens(expectedSha = SCREENS_SHA256) {

@@ -52,7 +52,7 @@ On first visits to all **24 original Kodak photographs**, Kino KNL4 used **20.52
 
 ### GB82 25 CC0 — external generalization & Firefox 156 pixel-exactness
 
-Without per-dataset tuning on 25 CC0 public-domain photographs (`576×576`), Kino KNL3 saved **36.01% vs PNG**, **24.57% vs lossless AVIF**, **18.63% vs lossless WebP**, and **9.37% vs JPEG XL effort 9** (25/25 wins). Because decode uses pure integer arithmetic, Kino matched reference PNG pixels **25/25** in both Chromium 156 and Firefox 156 — whereas best-size reversible AVIF matched **4/25** in Firefox and JPEG XL was unsupported (**0/25**).
+Without per-dataset tuning on 25 CC0 public-domain photographs (`576×576`), Kino KNL3 saved **36.01% vs PNG**, **24.57% vs lossless AVIF**, **18.63% vs lossless WebP**, and **9.37% vs JPEG XL effort 9** (25/25 wins). Because decode uses pure integer arithmetic, Kino matched reference PNG pixels **25/25** in both Chromium 156 and Firefox 156 — whereas best-of-grid AVIF matched **4/25** in Firefox (**0/20** on reversible YCgCo-Re, **4/5** on conventional 8-bit RGB) and JPEG XL was unsupported (**0/25**).
 <!-- review:end -->
 
 For complete per-photo bills, confidence intervals, and full protocols, see [Kodak 24 Results](benchmarks/web/evidence/KODAK.md), [TLS Wire Study](benchmarks/web/wire/README.md), and [GB82 Generalization](benchmarks/web/evidence/GB82.md).
