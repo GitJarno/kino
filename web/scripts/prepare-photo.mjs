@@ -10,9 +10,8 @@ import { parseArgs } from "node:util";
 import { dimensions } from "../src/knl4-framing.js";
 import { decodeParallel } from "../src/parallel.js";
 import { isMain } from "./is-main.mjs";
-import { prepare } from "./knl3/prepare.mjs";
+import { prepareParallel } from "./knl3/prepare.mjs";
 import { packWeb } from "./pack-web.mjs";
-import { repackParallel } from "./repack-parallel.mjs";
 import { staticInput } from "./static-input.mjs";
 
 const require = createRequire(import.meta.url);
@@ -105,12 +104,9 @@ export async function buildPhoto(config) {
   const natives = await nativeOptions({ ...expected, rgba }, avif, sharp);
   if (!reuse) {
     const steps = quick ? 4000 : 16000, python = process.env.PYTHON || "python3";
-    const original = prepare(rgba, width, height, { python, steps, preserveHidden: false });
-    const start = performance.now();
-    const { data, info } = repackParallel(original.data);
-    fitting = { steps, ...original.details, cuts: info.cuts, repackMs: performance.now() - start };
+    const { data, details } = prepareParallel(rgba, width, height, { python, steps });
+    fitting = { steps, ...details };
     kino = data;
-    verifyKino(kino, expected, rgba);
   }
   const plans = [];
   for (const native of natives) {

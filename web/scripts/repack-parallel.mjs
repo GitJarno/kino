@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { isMain } from "./is-main.mjs";
 import { encodeBands } from "./knl3/parallel.mjs";
-import { decodeLossless } from "../src/learned.js";
 import { decodeParallel } from "../src/parallel.js";
 import { dimensions } from "../src/knl4-framing.js";
 
@@ -14,10 +13,9 @@ export function repackParallel(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, 20);
   const width = v.getUint16(4, true), height = v.getUint16(6, true);
   dimensions(width, height);
-  const { data, cuts } = encodeBands(bytes, width, height);
+  const { data, cuts, rgba } = encodeBands(bytes, width, height);
   const restored = decodeParallel(data, { width, height });
-  const expected = decodeLossless(bytes, { width, height });
-  assert(Buffer.from(expected.rgba).equals(Buffer.from(restored.rgba)), "KNL4 pixel mismatch");
+  assert(Buffer.from(rgba).equals(Buffer.from(restored.rgba)), "KNL4 pixel mismatch");
   return { data, info: { profile: "KNL4", width, height, cuts, inputBytes: bytes.length, bytes: data.length } };
 }
 

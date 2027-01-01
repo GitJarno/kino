@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { decodeParallel } from "kino-web-sdk/parallel";
 import { displayParallel, displayParallelNative, displayParallelCached, serveParallel } from "kino-web-sdk/display-parallel";
 import { encode } from "../scripts/knl3/encode.mjs";
+import { packBands } from "../scripts/knl3/parallel.mjs";
 import { repackParallel } from "../scripts/repack-parallel.mjs";
 import { distribute, MODEL } from "../src/knl4-framing.js";
 
@@ -23,6 +24,9 @@ test("the documented KNL4 multi-round vector is byte reproducible", () => {
   for (let i = 0; i < rgba.length; i++) if (i % 4 !== 3) rgba[i] = (i * 13 + (i >>> 4)) & 255;
   const input = encode(encoder, rgba, width, height, 1, params);
   const { data, info } = repackParallel(input);
+  const direct = packBands(rgba, width, height, params);
+  assert.deepEqual(direct.data, data);
+  assert.deepEqual(direct.cuts, info.cuts);
   assert.deepEqual(info.cuts, [0, 31, 62, 93, 129]);
   assert.equal(hash(input), "22c13b16df0b4186549af3d04680636f8889b51977e5faca215374b99c1c1eac");
   assert.equal(hash(data), "17b743437be5ade4b656d88c4ae44326da30a324bd5108497caa84b2cb9bbcf4");
@@ -33,6 +37,16 @@ test("the documented KNL4 multi-round vector is byte reproducible", () => {
   const decoded = decodeParallel(reference, { width, height });
   assert.deepEqual(Buffer.from(decoded.rgba), rgba);
   assert.equal(hash(decoded.rgba), "bd035fb7d879fbd09957ff006f7dbd9d26f21a3e19c04bebdf6062fc5cca6c1c");
+});
+
+test("direct band packing checks the complete model, dimensions and opaque source", () => {
+  for (const model of [params.subarray(1), Buffer.alloc(MODEL + 1)])
+    assert.throws(() => packBands(pixels, width, height, model));
+  assert.throws(() => packBands(pixels.subarray(4), width, height, params));
+  assert.throws(() => packBands(Buffer.alloc(12, 255), 1, 3, params));
+  const alpha = Buffer.from(pixels);
+  alpha[alpha.length - 1] = 254;
+  assert.throws(() => packBands(alpha, width, height, params));
 });
 
 test("parallel packaging preserves exact RGBA and checks the outer and inner frames", () => {

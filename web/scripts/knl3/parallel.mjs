@@ -35,6 +35,13 @@ export function encodeBands(previous, width, height, align = true) {
   assert.equal(previous[8], 1, "the prototype accepts opaque, three-plane KNL3 only");
   const { rgba } = decodeLossless(previous, { width, height });
   const params = previous.subarray(20, 20 + MODEL);
+  return { ...packBands(rgba, width, height, params, align), rgba };
+}
+
+export function packBands(rgba, width, height, params, align = true) {
+  dimensions(width, height);
+  assert((rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) && rgba.length === 4 * width * height);
+  assert(params instanceof Uint8Array && params.length === MODEL);
   const cuts = boundaries(height, params[2] + 256 * params[3], align);
   const bands = cuts.slice(1).map((end, i) => {
     const image = rgba.subarray(4 * width * cuts[i], 4 * width * end);
