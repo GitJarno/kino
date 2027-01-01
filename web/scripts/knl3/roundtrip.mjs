@@ -1,7 +1,9 @@
 // Test the offline Python → JS → WebAssembly bridge on small generated data.
 // The browser runtime does not import this file.
 import assert from "node:assert/strict";
-import { prepare } from "./prepare.mjs";
+import { createHash } from "node:crypto";
+import { prepare, prepareParallel } from "./prepare.mjs";
+import { repackParallel } from "../repack-parallel.mjs";
 import { decodeLossless, decodeLosslessStream } from "../../src/learned.js";
 import { oracle } from "./oracle.mjs";
 const python = process.argv[2] ?? "python3";
@@ -52,4 +54,18 @@ for (const [input, w, h, opts] of [
 ]) {
   assert.throws(() => prepare(input, w, h, opts), /Invalid KNL3 input/);
 }
+const opaque = source.slice();
+for (let i = 3; i < opaque.length; i += 4) opaque[i] = 255;
+const legacy = prepare(opaque, width, height, { ...settings, preserveHidden: false });
+const repacked = repackParallel(legacy.data);
+const direct = prepareParallel(opaque, width, height, settings);
+assert.deepEqual(direct.data, repacked.data);
+assert.deepEqual(direct.details.cuts, repacked.info.cuts);
+assert.equal(direct.details.profile, "KNL4");
+assert.equal(direct.details.repackMs, 0);
+assert.equal(direct.details.sha256, createHash("sha256").update(direct.data).digest("hex"));
+for (const key of ["source", "params", "flags", "wasm", "oracle"])
+  assert.equal(direct.details[key], legacy.details[key]);
+assert.throws(() => prepareParallel(source, width, height, settings), /three-plane fit/);
+
 console.log("Offline round trip, hidden colors, empty foreground, deterministic repeat and argument guards passed");

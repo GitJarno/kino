@@ -43,6 +43,13 @@ New input images can differ. The main browser trials use the full fit.
 The actual step count appears in `report.json` at `kino.fitting.steps`
 for fresh fits.
 
+Fresh builds now encode the four bands directly from the fitted model.
+In `kino.fitting`, `profile` is `KNL4` and `sha256` identifies the final
+file. Earlier reports hashed an intermediate KNL3 file. `packMs` covers
+band encoding and framing, `repackMs` is zero and `verifyMs` includes
+the final WebAssembly decode and independent JavaScript checks of all
+four bands. The preparation times above used the earlier builder.
+
 | Output | Purpose |
 |---|---|
 | `result/image.kino` | Verified KNL4 file, even when the native page wins |
