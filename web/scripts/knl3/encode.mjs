@@ -164,33 +164,42 @@ function tables(counts) {
   for (let k = 0; k < models.length; k++) for (const id of models[k].members) map[id] = k;
   return { map, models, bytes: [...map, ...models.flatMap((m) => m.bytes)] };
 }
-const extra = (z) => Math.max(0, 29 - Math.clz32(z));
-const token = (z, n) => (n ? 4 * n + (z >> n) : z);
+
+// For z >= 8, the bit length and leading three bits select a token.
+// Counting and emission must use exactly the same token.
+const symbol = Uint8Array.from({ length: 256 }, (_, z) => {
+  const n = Math.max(0, 29 - Math.clz32(z));
+  return 4 * n + (z >> n);
+});
+
 function pack(words, { models, map }) {
   const bytes = new Uint8Array(8 + 4 * words.length),
     v = new DataView(bytes.buffer);
   let p = bytes.length,
     s = 65536;
-  function shrink() {
-    p -= 2;
-    v.setUint16(p, s, true);
-    s >>>= 16;
-  }
   for (let i = words.length - 1; i >= 0; i--) {
     const x = words[i],
-      z = x & 255,
-      n = extra(z),
-      t = token(z, n);
-    if (n) {
-      if (s >= (0x80000000 >>> (n - 1))) shrink();
-      s = s * (1 << n) + (z & ((1 << n) - 1));
+      t = symbol[x & 255];
+    if (t >= 8) {
+      const n = (t >>> 2) - 1;
+      if (s >>> (32 - n)) {
+        p -= 2;
+        v.setUint16(p, s, true);
+        s >>>= 16;
+      }
+      s = ((s << n) | (x & ((1 << n) - 1))) >>> 0;
     }
     const m = models[map[x >>> 8]],
       f = m.f[t];
-    if (s >= f * 1048576) shrink();
-    // Substitute s - q*f for the remainder to use one division.
-    const q = Math.floor(s / f);
-    s += q * (LEVELS - f) + m.start[t];
+    if ((s >>> 20) >= f) {
+      p -= 2;
+      v.setUint16(p, s, true);
+      s >>>= 16;
+    }
+    // After normalization s < f * 2^20. The quotient fits in 20 bits
+    // and q * 4096 + (s % f) + start fits in an unsigned 32-bit state.
+    const q = (s / f) >>> 0;
+    s = (s + q * (LEVELS - f) + m.start[t]) >>> 0;
   }
   v.setUint32(p - 4, s, true);
   v.setUint32(p - 8, bytes.length - p + 8, true);
@@ -218,7 +227,8 @@ export function encode(module, rgba, w, h, flags, params) {
   const words = new Uint16Array(wasm.memory.buffer, wasm.out(), 8192 * 4);
   input.set(params, HEADER);
   check(wasm.init(w, h, flags, params.length + HEADER, 1));
-  const counts = Array.from({ length: COUNT }, () => new Uint32Array(SYMS));
+  const bins = new Uint32Array(COUNT * SYMS);
+  const counts = Array.from({ length: COUNT }, (_, c) => bins.subarray(c * SYMS, (c + 1) * SYMS));
   const groups = [];
   for (let y = 0; y < h; ) {
     const n = Math.min(h - y, Math.floor(8192 / w));
@@ -226,9 +236,8 @@ export function encode(module, rgba, w, h, flags, params) {
     const size = wasm.group(4 * n * w);
     check(size > 0 && size <= n * w * 4);
     for (let i = 0; i < size; i++) {
-      const x = words[i],
-        z = x & 255;
-      counts[x >>> 8][token(z, extra(z))]++;
+      const x = words[i];
+      bins[SYMS * (x >>> 8) + symbol[x & 255]]++;
     }
     groups.push(words.slice(0, size));
     y += n;

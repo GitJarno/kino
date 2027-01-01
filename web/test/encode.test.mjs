@@ -35,3 +35,22 @@ test("entropy table selection preserves the original merge order and bytes", () 
     "f87ea94b1fa935ae66cf6b084fcc251011a8b1216072e70a3c3e5df3156d9fc8");
   assert.deepEqual(Buffer.from(oracle(data).rgba), rgba);
 });
+
+test("packing covers all 256 residuals and every extra-bit width", () => {
+  // With a zero network the first row predicts the preceding sample.
+  // Choose the increments so that each run of 256 pixels visits every
+  // folded residual in order, including all 28 tokens in one context.
+  const width = 8192, rgba = Buffer.alloc(4 * width, 255);
+  let value = 0;
+  for (let x = 0; x < width; x++) {
+    const z = x & 255;
+    value = (value + (z % 2 ? -(z + 1) / 2 : z / 2)) & 255;
+    rgba[4 * x] = rgba[4 * x + 1] = rgba[4 * x + 2] = value;
+  }
+  const kernel = new WebAssembly.Module(readFileSync(new URL("../scripts/knl3/encode.wasm", import.meta.url)));
+  const data = encode(kernel, rgba, width, 1, 3, Buffer.alloc(1340));
+  assert.equal(data[9], 1);
+  assert.equal(createHash("sha256").update(data).digest("hex"),
+    "1da365a516d24d9758c372e1351db51991064e3fee0729000cf8a1f51bd05a6e");
+  assert.deepEqual(Buffer.from(oracle(data).rgba), rgba);
+});
