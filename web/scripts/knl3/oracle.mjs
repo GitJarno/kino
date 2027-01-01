@@ -62,7 +62,10 @@ function parseNetwork(view, ch, opaque, start) {
   const act0 = new Int32Array(H1),
     act1 = new Int32Array(H2),
     out = new Int32Array(2);
-  const table = new Int16Array(vars * bins * H1);
+  // One word holds two signed terms as low + 65536 * high. Each term
+  // has magnitude at most 256 * 382 / 16 = 6112. Split the sums after
+  // 4 features, before either signed sum can exceed 32767.
+  const table = new Int32Array(vars * bins * H1 / 2);
   for (let i = 0; i < vars; i++)
     for (let bin = 0; bin < bins; bin++) {
       // The final magnitude-only features ignore the sign, so orienting
@@ -71,7 +74,8 @@ function parseNetwork(view, ch, opaque, start) {
       const idx = (i * bins + bin) * H1;
       for (let j = 0; j < H1; j++) {
         const factor = W0[(ns + i) * H1 + j] + (i < ns ? W0[i * H1 + j] * sign : 0);
-        table[idx + j] = Math.floor((factor * log64[code] + 8) / 16);
+        const term = Math.floor((factor * log64[code] + 8) / 16);
+        table[(idx + j) >> 1] += j & 1 ? term * 65536 : term;
       }
     }
   // Build one list of signed deltas and magnitudes per model. The same
@@ -93,6 +97,14 @@ function parseNetwork(view, ch, opaque, start) {
   // A zero-initialized tail points to table row 0. Its magnitude is zero,
   // so pad the last group to four without contributing to the sum.
   const starts = new Int32Array(Math.ceil(vars / 4) * 4);
+  // Each partial dot product has magnitude at most 16 * 32767 * 128
+  // (< 2^26). Store two 8-bit weights together with spacing 2^27.
+  // Every multiply and partial sum stays strictly below 2^53 in magnitude.
+  // Keep the 32-bit biases separate until after extracting the two sums.
+  const stride = 134217728, coupled = new Float64Array(H2 * H1 / 2);
+  for (let i = 0; i < H2 * H1; i += 2 * H1)
+    for (let j = 0; j < H1; j++)
+      coupled[i / 2 + j] = W1[i + j] + stride * W1[i + H1 + j];
   const prediction = { ctx: 0, center: 0, flip: 1 };
   function predict(turn, x, y) {
     const col = (Math.floor(x * dx / 2048) % 32) * H1;
@@ -100,22 +112,39 @@ function parseNetwork(view, ch, opaque, start) {
     for (let j = 0; j < H1; j++) act0[j] = b0[j] + horizontal[col + j] + vertical[row + j];
     for (let i = 0; i < vars; i++) {
       const code = bucket[512 + turn * features[i]];
-      starts[i] = (i * bins + code) * H1;
+      starts[i] = (i * bins + code) * (H1 / 2);
     }
     for (let i = 0; i < starts.length; i += 4) {
       const a = starts[i], b = starts[i + 1], c = starts[i + 2], d = starts[i + 3];
-      for (let j = 0; j < H1; j++) act0[j] += table[a + j] + table[b + j] + table[c + j] + table[d + j];
+      for (let j = 0; j < H1 / 2; j++) {
+        // Bias the low sum into [0, 65535] so the high sum is unchanged.
+        const pair = 32768 + table[a + j] + table[b + j] + table[c + j] + table[d + j];
+        act0[2 * j] += (pair & 65535) - 32768;
+        act0[2 * j + 1] += pair >> 16;
+      }
     }
     for (let i = 0; i < H1; i++) act0[i] = leaky(signed16(act0[i]));
-    for (let i = 0; i < H2; i++) {
-      let total = b1[i];
-      for (let j = 0; j < H1; j += 4) {
-        total += W1[i * H1 + j] * act0[j];
-        total += W1[i * H1 + j + 1] * act0[j + 1];
-        total += W1[i * H1 + j + 2] * act0[j + 2];
-        total += W1[i * H1 + j + 3] * act0[j + 3];
+    for (let i = 0; i < H2; i += 8) {
+      let a = 67108864, b = 67108864, c = 67108864, d = 67108864;
+      for (let j = 0; j < H1; j++) {
+        const x = act0[j], k = i * H1 / 2 + j;
+        a += x * coupled[k];
+        b += x * coupled[k + H1];
+        c += x * coupled[k + 2 * H1];
+        d += x * coupled[k + 3 * H1];
       }
-      act1[i] = leaky(clip(total >> 8, -32768, 32767));
+      const aHigh = Math.floor(a / stride);
+      act1[i] = leaky(clip((a - aHigh * stride - 67108864 + b1[i]) >> 8, -32768, 32767));
+      act1[i + 1] = leaky(clip((aHigh + b1[i + 1]) >> 8, -32768, 32767));
+      const bHigh = Math.floor(b / stride);
+      act1[i + 2] = leaky(clip((b - bHigh * stride - 67108864 + b1[i + 2]) >> 8, -32768, 32767));
+      act1[i + 3] = leaky(clip((bHigh + b1[i + 3]) >> 8, -32768, 32767));
+      const cHigh = Math.floor(c / stride);
+      act1[i + 4] = leaky(clip((c - cHigh * stride - 67108864 + b1[i + 4]) >> 8, -32768, 32767));
+      act1[i + 5] = leaky(clip((cHigh + b1[i + 5]) >> 8, -32768, 32767));
+      const dHigh = Math.floor(d / stride);
+      act1[i + 6] = leaky(clip((d - dHigh * stride - 67108864 + b1[i + 6]) >> 8, -32768, 32767));
+      act1[i + 7] = leaky(clip((dHigh + b1[i + 7]) >> 8, -32768, 32767));
     }
     for (let i = 0; i < 2; i++) {
       let total = b2[i];
