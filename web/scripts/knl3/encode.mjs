@@ -59,6 +59,7 @@ function model(s) {
   normalize(s, f);
   const bytes = [],
     start = [];
+  let total = 0;
   const mask = f.reduce((m, x, i) => (x ? m | (1 << i) : m), 0);
   for (let i = 0; i < 32; i += 8) bytes.push((mask >>> i) & 255);
   let offset = 0,
@@ -68,6 +69,7 @@ function model(s) {
     start.push(offset);
     offset += n;
     if (!n) continue;
+    total += s[i];
     cost += s[i] * Math.log2(LEVELS / n);
     if (offset < LEVELS) {
       const x = n - 1;
@@ -75,7 +77,37 @@ function model(s) {
       else bytes.push(128 | (x & 127), x >>> 7);
     }
   }
-  return { s, f, start, bytes, cost: cost + 8 * bytes.length };
+  return { s, f, start, bytes, total, cost: cost + 8 * bytes.length };
+}
+
+// A trial merge starts with the same floors as normalize(). The most
+// that one extra unit can save at frequency f is the largest price drop
+// at f or above. Removing units can only increase the payload cost.
+const saving = new Float64Array(LEVELS + 1);
+for (let i = LEVELS - 1; i; i--)
+  saving[i] = Math.max(saving[i + 1], price[i] - price[i + 1]);
+
+function lowerBound(a, b) {
+  const total = a.total + b.total;
+  let cost = 0, balance = LEVELS, benefit = 0, used = 0, wide = 0, last = 0;
+  for (let i = 0; i < SYMS; i++) {
+    const n = a.s[i] + b.s[i];
+    if (n) {
+      const f = Math.max(1, Math.floor(n * LEVELS / total));
+      cost += n * price[f];
+      benefit = Math.max(benefit, n * saving[f]);
+      balance -= f;
+      used++;
+      last = Number(f > 128);
+      wide += last;
+    }
+  }
+  // Four mask bytes, one byte per stored frequency. The last is implicit.
+  // A second byte is guaranteed only if frequencies cannot decrease.
+  const bytes = 4 + used - 1 + (balance < 0 ? 0 : wide - last);
+  // Round the bound down by a full bit for floating-point error. Even
+  // 2^25 symbols at 12 bits each cost less than 2^29 bits.
+  return cost - benefit * Math.max(0, balance) + 8 * bytes - 1;
 }
 
 // Merge to the 96-table limit, then keep merging while the serialized
@@ -88,12 +120,22 @@ function tables(counts) {
       group.push({ ...model(counts[i]), members: [i] });
     }
   const pairs = Array.from({ length: group.length }, () => new Float64Array(group.length));
+  const exact = Array.from({ length: group.length }, () => new Uint8Array(group.length));
   const sum = new Uint32Array(SYMS), freq = new Uint16Array(SYMS);
+  // Only pairs touching the new group need a fresh bound. Calculate the
+  // exact cost once, on the first scan where the pair could win.
   function pair(i, j) {
-    const a = group[i],
-      b = group[j];
+    const a = group[i], b = group[j];
+    pairs[i][j] = lowerBound(a, b) - a.cost - b.cost;
+    exact[i][j] = 0;
+  }
+  function evaluate(i, j) {
+    const a = group[i], b = group[j];
     for (let k = 0; k < SYMS; k++) sum[k] = a.s[k] + b.s[k];
-    pairs[i][j] = mergedCost(sum, freq) - a.cost - b.cost;
+    const delta = mergedCost(sum, freq) - a.cost - b.cost;
+    exact[i][j] = 1;
+    pairs[i][j] = delta;
+    return delta;
   }
   for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) pair(i, j);
   for (let active = group.length; ; active--) {
@@ -104,7 +146,8 @@ function tables(counts) {
       if (group[i])
         for (let j = i + 1; j < group.length; j++)
           if (group[j]) {
-            const delta = pairs[i][j];
+            let delta = pairs[i][j];
+            if (delta < best && !exact[i][j]) delta = evaluate(i, j);
             if (delta < best) {
               best = delta;
               u = i;
