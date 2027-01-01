@@ -107,6 +107,9 @@ const arithmeticCases = [
   // Token 27 has frequency 1 and start 4095. The first state step gives
   // 32, requiring word 31 before reading five bypass bits, hence z=255.
   ["normalization and maximum token", [128], { state: 135167, table: [1, 0, 0, 8, 254, 31], body: [31] }],
+  // All 27 boundaries split distinct 16-slot pages. State 135167
+  // selects slot 4095, the final entry of the last split page.
+  ["last split page", [128], { state: 135167, table: [255, 255, 255, 15, 222, 28, ...Array(26).fill(15)], body: [31] }],
   ["one-byte frequency", [1], { state: 65553, table: [5, 0, 0, 0, 0] }],
   ["two-byte frequency", [1], { state: 268439551, table: [5, 0, 0, 0, 254, 31] }],
   // Equal frequencies for tokens 1 and 2, read in order 2,1,1,2. The

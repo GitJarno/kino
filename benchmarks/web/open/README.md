@@ -26,6 +26,12 @@ and audit, checks the initial 48 PNG witnesses and verifies the schedule.
 
 ## Tools for fresh measurements
 
+For an exact comparison with the archived decoder, use
+[revision 3574981](https://github.com/GitJarno/kino/tree/3574981eedf6f62107f321f37a7cd08f9edab78c).
+The current decoder uses smaller rANS tables. Its JavaScript bundle has a
+different hash, so the one-photo hash comparison will report a difference.
+The offline audit above continues to use the original records.
+
 Use a clean checkout, leave generated files outside it and point
 `CHROME_PATH` at a compatible Chromium headless shell. The browser
 must support Element Timing, JPEG XL and both AVIF color transforms.

@@ -240,10 +240,18 @@ It shares compiled code across requests in the same realm. Each call
 creates an independent WebAssembly instance. The synchronous byte API
 requires an environment that allows synchronous module compilation.
 The [reader](../web/src/knl3-core.js) checks expected dimensions before
-allocating the output. The optimized build uses 3,145,728 bytes of linear
+allocating the output. The optimized build uses 1,835,008 bytes of linear
 memory per decode plus four bytes per output pixel, input chunks, JS
 objects and the browser's image surfaces. The verification decoder and
 encoder have substantially higher memory requirements.
+
+The decoder splits each 4,096-slot rANS table into 256 pages of 16
+consecutive slots. A page covered by one symbol stores the decode entry
+directly. A page spanning multiple symbols stores an index into a second
+array of 16-slot pages. At most 27 pages can need this second lookup,
+because a table has at most 28 symbols and each split page contains at
+least one internal symbol boundary. This layout uses 688 32-bit entries
+per table and preserves the wire representation.
 
 Build from the repository root with clang targeting wasm32, Node 22 or
 later and either Rust's bundled rust-lld or an explicit `WASM_LD`.

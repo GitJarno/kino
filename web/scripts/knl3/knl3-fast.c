@@ -38,7 +38,9 @@ static Estimate estimates[2][6145];
 static Model net[4];
 static int w,h,flags,y,dx,dy;
 static u32 *map[CONTEXTS];
-static u32 ans[M][G];
+// The high eight bits select a page. A table with at most
+// 28 symbols can have at most 27 pages containing an interior boundary.
+static u32 ans[M][256+27*16];
 
 u8 *buf(void) {return input;}
 u8 *out(void) {return output.bytes;}
@@ -168,7 +170,7 @@ __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,un
         if(p+4>size)return 0;
         u32 used=word(p); p+=4;
         if(!used||used>=1u<<28)return 0;
-        unsigned offset=0;
+        unsigned offset=0,extra=256;
         while(used) {
             unsigned t=__builtin_ctz(used);
             used&=used-1;
@@ -187,8 +189,23 @@ __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,un
             // symbols stay positive and retain their raw-bit width.
             u32 val=t<8?((t>>1)^-(t&1)):t;
             u32 value=(val<<25)|(f<<12)|offset;
-            for(unsigned k=0;k<f;k++)ans[i][offset+k]=value;
-            offset+=f;
+            unsigned limit=offset+f;
+            while(offset<limit){
+                u32 *page=&ans[i][offset>>4];
+                if(!(offset&15)){
+                    if(limit-offset>=16){
+                        *page=value;
+                        offset+=16;
+                        continue;
+                    }
+                    *page=extra;
+                    extra+=16;
+                }
+                do {
+                    ans[i][*page+(offset&15)]=value;
+                    offset++;
+                } while((offset&15)&&offset<limit);
+            }
         }
     }
     return p==size;
@@ -334,7 +351,10 @@ static int plane(Model *__restrict m,int ch,int now,int prior,int old,int far,un
         unsigned ctx=predict(m,h0,&xorMask,&offset,reverse);
 #undef ADD
 #undef ADD1
-        u32 code=map[ctx][s&4095];
+        u32 *table=map[ctx];
+        u32 code=table[(s>>4)&255];
+        // Real codes have positive frequencies and are at least 4096.
+        if(code<4096)code=table[code+(s&15)];
         s=((code>>12)&8191)*(s>>12)+(s&4095)-(code&4095);
         unsigned take=s<65536;
         u32 next=(s<<16)|half(pos);
