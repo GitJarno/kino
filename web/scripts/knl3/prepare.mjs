@@ -1,5 +1,5 @@
 // Node-only encoder bridge. Use the same raw sRGB RGBA bytes for every arm.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -22,7 +22,7 @@ export function prepareParallel(rgba, width, height, { python, steps } = {}) {
   return prepareImage(rgba, width, height, { python, steps, preserveHidden: false }, true);
 }
 
-function prepareImage(rgba, width, height, { python = "python3", steps = 16000, preserveHidden = true }, parallel) {
+function argumentsForFit(rgba, width, height, steps, preserveHidden) {
   if (
     !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
     !Number.isInteger(width) ||
@@ -47,8 +47,34 @@ function prepareImage(rgba, width, height, { python = "python3", steps = 16000, 
     String(steps),
   ];
   if (preserveHidden) command.push("--preserve-hidden");
+  return command;
+}
+
+function prepareImage(rgba, width, height, { python = "python3", steps = 16000, preserveHidden = true }, parallel) {
+  const command = argumentsForFit(rgba, width, height, steps, preserveHidden);
   const t0 = performance.now();
   const result = execFileSync(python, command, { input: rgba, stdio: ["pipe", "pipe", "pipe"] });
+  return pack(rgba, width, height, preserveHidden, parallel, result, performance.now() - t0);
+}
+
+// A fresh KNL4 fit can run alongside verified fallback encoding. Return
+// the packing step to the caller so it can wait for both operations.
+export async function fitParallel(rgba, width, height, { python = "python3", steps = 16000, signal } = {}) {
+  dimensions(width, height);
+  const command = argumentsForFit(rgba, width, height, steps, false);
+  const start = performance.now();
+  const result = await new Promise((resolve, reject) => {
+    const child = execFile(python, command, { encoding: "buffer", signal },
+      (error, output) => error ? reject(error) : resolve(output));
+    // A fitter that exits early may close the pipe before reporting its error.
+    child.stdin.on("error", error => { if (error.code !== "EPIPE") reject(error); });
+    child.stdin.end(rgba);
+  });
+  const fitMs = performance.now() - start;
+  return () => pack(rgba, width, height, false, true, result, fitMs);
+}
+
+function pack(rgba, width, height, preserveHidden, parallel, result, fitMs) {
   const t1 = performance.now();
   if (parallel && result[0] !== 1) throw Error("KNL4 requires an opaque, three-plane fit");
   const params = result.subarray(1);
@@ -76,7 +102,7 @@ function prepareImage(rgba, width, height, { python = "python3", steps = 16000, 
       source: digest(rgba),
       wasm: a,
       oracle: b,
-      fitMs: t1 - t0,
+      fitMs,
       packMs: t2 - t1,
       verifyMs: performance.now() - t2,
     },

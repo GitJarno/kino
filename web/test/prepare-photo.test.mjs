@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fitParallel, prepareParallel } from "../scripts/knl3/prepare.mjs";
 import { buildPhoto, choose, parse, pixels, verifyKino } from "../scripts/prepare-photo.mjs";
+import { COMMON, PREFIX } from "../src/knl4-framing.js";
 
 const require = createRequire(import.meta.url);
 const fixture = new URL("../../tests/vectors/web/knl4_257x129.kino", import.meta.url);
@@ -14,10 +16,12 @@ for (let i = 0; i < rgba.length; i++) if (i % 4 !== 3) rgba[i] = (i * 13 + (i >>
 test("decoded pixel storage, Brotli and AVIF require independent opt-ins", () => {
   const args = ["input.png", "new", ""];
   assert.deepEqual(parse(args), { input: args[0], dir: "new", alt: "", reuse: undefined,
-    quick: false, avif: false, publicCache: false, brotli: false });
+    quick: false, avif: false, overlap: false, publicCache: false, brotli: false });
   assert.equal(parse([...args, "--reuse", "a.kino", "--br"]).reuse, "a.kino");
   assert.equal(parse([...args, "--quick", "--avif"]).quick, true);
+  assert.equal(parse([...args, "--overlap", "--quick"]).overlap, true);
   for (const extra of [["--quick", "--reuse", "a.kino"], ["--quick", "--quick"],
+    ["--overlap", "--avif"], ["--reuse", "a.kino", "--overlap"], ["--overlap", "--overlap"],
     ["--br", "--br"], ["--force-kino"], ["--reuse"], ["--reuse="], ["extra"]])
     assert.throws(() => parse([...args, ...extra]));
   assert.throws(() => parse(args.slice(0, 2)));
@@ -52,6 +56,51 @@ test("native selection includes the document and follows actual compression", ()
   assert.throws(() => choose([], "br"));
 });
 
+test("async fitting validates inputs and propagates launch failures", async t => {
+  const root = await mkdtemp(join(tmpdir(), "kino-missing-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const python = join(root, "python");
+  await assert.rejects(fitParallel(rgba, width, height, { python, steps: 0 }), /Invalid KNL3 input/);
+  await assert.rejects(fitParallel(rgba, width, height, { python }), { code: "ENOENT" });
+});
+
+test("background and synchronous fits pack the same verified file", {
+  skip: process.platform === "win32" && "test fitter uses a shebang",
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), "kino-fit-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const python = join(root, "fit.cjs");
+  const stub = body => writeFile(python, "#!/usr/bin/env node\n" + body, { mode: 0o755 });
+  const model = (await readFile(fixture)).subarray(COMMON, PREFIX);
+  await stub(`
+    const assert = require("node:assert/strict");
+    const [w, h, ...options] = process.argv.slice(3);
+    assert.deepEqual(options, ["--steps", "4000"]);
+    assert.equal(require("node:fs").readFileSync(0).length, w * h * 4);
+    process.stdout.write(Buffer.from([1]));
+    process.stdout.write(Buffer.from("${model.toString("base64")}", "base64"));
+  `);
+  const options = { python, steps: 4000 };
+  const stable = ({ data, details: { fitMs, packMs, verifyMs, ...details } }) => {
+    assert(fitMs > 0 && packMs >= 0 && verifyMs >= 0);
+    return { data, details };
+  };
+  for (const [w, h] of [[1, 4], [width, height]]) {
+    const pixels = rgba.subarray(0, 4 * w * h);
+    const finish = await fitParallel(pixels, w, h, options);
+    assert.deepEqual(stable(finish()), stable(prepareParallel(pixels, w, h, options)));
+  }
+  await stub("process.stdout.write(Buffer.from([0]));");
+  assert.throws(await fitParallel(rgba, width, height, options), /three-plane fit/);
+  await stub("process.exit(42);");
+  await assert.rejects(fitParallel(Buffer.alloc(4 * 1024 * 1024), 1024, 1024, options), { code: 42 });
+  await stub("setTimeout(() => process.exit(1), 5000);");
+  const controller = new AbortController();
+  const pending = fitParallel(rgba, width, height, { python, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});
+
 let packages = true;
 for (const name of ["sharp", "esbuild"]) {
   try { require.resolve(name); } catch { packages = false; }
@@ -66,6 +115,7 @@ test("a cheaper native page ships without Kino code, metadata or duplicate media
     const config = { ...parse([input, dir, "Pattern", "--br"]), reuse: fixture };
     await assert.rejects(() => buildPhoto({ ...config, quick: true }), /fresh fit/);
     await assert.rejects(() => buildPhoto({ ...config, quick: "yes", reuse: undefined }), /fresh fit/);
+    await assert.rejects(() => buildPhoto({ ...config, overlap: true }), /fresh fit/);
     const report = await buildPhoto(config);
     assert.equal(report.page.selected, "native");
     assert.equal(report.kino.reused, true);
