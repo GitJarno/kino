@@ -164,7 +164,7 @@ recover information already lost in a WebP source.
 The optional parallel step takes a fitted opaque, three-plane KNL3
 image with at least four rows. It reuses the fitted model and checks
 every output pixel. It trades a little compression and more memory for
-parallel decoding. Budget for four workers and 7 MiB of WebAssembly
+parallel decoding. Budget for four workers and 5.5 MiB of WebAssembly
 linear memory alone. Keep this option for a single prominent image.
 
 ## Package
@@ -226,11 +226,16 @@ type. When negotiating a sidecar, keep the original URL and MIME type
 and return `Content-Encoding: br` and `Vary: Accept-Encoding`. Keep the
 hashed files fresh and revalidate the document. For public hashed assets
 send [`Cache-Control: public, max-age=31536000, immutable`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#immutable).
-KNL3 and KNL4 load the same module in a document and its workers. Serving
-the script without cache reuse can cause extra transfers on a cold visit, which
-the single-transfer cost model does not cover. Use only inputs
-intended for the audience of the page. The builder copies the native
-file, including any metadata.
+
+The document and its workers load the same module. Without cache reuse,
+a cold visit can incur extra transfers beyond the single transfer in the
+cost model. KNL3 and KNL4 have separate WebAssembly kernels. The builder
+includes only the one for the selected profile. When bundling your own
+scripts, use a separate entry for each profile to avoid shipping both
+kernels.
+
+The builder copies the native file, including any metadata. Use only
+inputs intended for the audience of the page.
 
 The optional early check uses a [named cache lookup](https://w3c.github.io/ServiceWorker/#cache-storage-match).
 It cancels the returned stream without reading any pixels. A matching

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build the fixed KNL3 SIMD binaries. The packaged decoder inlines its kernel.
+# Build the general KNL3 kernels and the opaque KNL4 kernel.
+# The static page packer inlines exactly one decoder per profile.
 set -eu
 here="$(dirname "$0")"
 test -d "$here"
@@ -14,9 +15,10 @@ fi
 test -x "$ld"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/knl3.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-for tool in decode encode; do
+for tool in decode encode opaque; do
   flags=
   source=knl3-fast.c
+  if [ "$tool" = opaque ]; then flags=-DKNL4_OPAQUE; fi
   if [ "$tool" = encode ]; then flags=-DENCODER=1; source=knl3.c; fi
   "${CLANG:-clang}" -target wasm32 -msimd128 -ffreestanding -fno-builtin -nostdlib -O3 $flags \
     -c "$source" -o "$tmp/$tool.o"
@@ -29,8 +31,11 @@ test -f ../../src/learned.js
 node --input-type=module - "$tmp" <<'JS'
 import {readFileSync as read, writeFileSync as write} from 'node:fs';
 const path=process.argv[2];
-const binary=read(path+'/decode.wasm');
 // Brotli can preserve repeating byte sequences at every offset with hex.
-write("../../src/knl3-kernel.js",'// Generated from web/scripts/knl3/knl3-fast.c by build.sh.\nexport default "' + binary.toString("hex") + '";\n');
+for (const [profile, tool] of [["knl3", "decode"], ["knl4", "opaque"]]) {
+  const bytes = read(path + "/" + tool + ".wasm");
+  write("../../src/" + profile + "-kernel.js",
+    '// Generated from web/scripts/knl3/knl3-fast.c by build.sh.\nexport default "' + bytes.toString("hex") + '";\n');
+}
 write("encode.wasm",read(path+'/encode.wasm'));
 JS

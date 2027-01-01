@@ -114,8 +114,11 @@ Use `displayParallel` for direct, unscaled canvas display or
 The receiver permits one active four-worker group per loaded module.
 Concurrent requests take the native fallback if supplied. Cancel an
 obsolete request explicitly. Aborts and changes to the backing dimensions
-suppress stale publication. Four WebAssembly instances alone use 7 MiB of
-linear memory. Also budget for JS buffers, workers and decoded images.
+suppress stale publication. Each worker uses a WebAssembly build of the
+KNL3 decoder specialized for opaque RGB bands. It requires the flags byte
+to equal 1.
+Each instance reserves 22 pages of 64 KiB, or 5.5 MiB of linear memory
+across four workers. Also budget for JS buffers, workers and decoded images.
 The synchronous API is `decodeParallel(bytes, { width, height })` from
 `kino-web-sdk/parallel`.
 

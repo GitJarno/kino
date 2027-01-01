@@ -14,7 +14,7 @@
 
 **Kino** (`.kino`) is an experimental web image format built around a simple question: *what happens if every photograph carries its own tiny, per-image integer neural probability model inside the file?*
 
-Its lossless **KNL4** profile packs a **4,972-byte** quantized neural model directly into the header. Four workers decode horizontal bands in parallel with **no GPU, no external weights, and zero pixel error** (`MSE = 0, PSNR = ∞`). The current JavaScript and WebAssembly SIMD decoder with pixel caching is **8,087 bytes** after Brotli compression. The archived Kodak study below used the earlier 7,969-byte decoder. Alongside lossless delivery, Kino includes **KNP3**, an experimental progressive lossy neural + flat-palette profile with a Rust reference CLI and WebGPU decoder.
+Its lossless **KNL4** profile packs a **4,972-byte** quantized neural model directly into the header. Four workers decode horizontal bands in parallel with **no GPU, no external weights, and zero pixel error** (`MSE = 0, PSNR = ∞`). The current JavaScript and WebAssembly SIMD decoder with pixel caching is **7,807 bytes** after Brotli compression. The archived Kodak study below used the earlier 7,969-byte decoder. Alongside lossless delivery, Kino includes **KNP3**, an experimental progressive lossy neural + flat-palette profile with a Rust reference CLI and WebGPU decoder.
 
 **First live deployment:** [kinoon.fi](https://kinoon.fi) is the first known website serving `.kino` images in production (heroes, posters, and transparent wordmarks over WebGPU, with automatic native fallback).
 
@@ -77,7 +77,7 @@ On constrained (`1.6 Mbit/s`) and everyday (`12 Mbit/s`) cold connections, savin
 
 1. **Per-photo integer model (`4,972 B`):** At encode time, a tiny 2-hidden-layer (`16 × 16`) neural network is fitted to the specific photograph in reversible color space (`G`, `R − G`, `B − G`), using local causal neighbors, previous-plane errors, and 2D phase features. Weights are quantized to `i8`/`i16`/`i32` and embedded inside the file header.
 2. **Exact residual coding (rANS):** For each pixel, the integer network predicts the residual's center and spread, selecting one of up to 96 compact frequency tables. Every residual is stored losslessly — difficult pixels cost more bits rather than losing fidelity.
-3. **4-band parallel WASM SIMD decode (`7.9 KiB` Brotli):** KNL4 splits rows into four independent bands with phase-aligned cuts and interleaves their streams so four Web Workers decode concurrently with deterministic integer math and Adler-32 verification before publishing pixels.
+3. **4-band parallel WASM SIMD decode (`7.6 KiB` Brotli)** splits rows into four independent bands with phase-aligned cuts and interleaves their streams so four Web Workers decode concurrently with deterministic integer math and Adler-32 verification before publishing pixels.
 
 See [KNL4 Specification](docs/KNL4.md) and [KNL3 Integer Inference Spec](docs/KNL3.md) for the exact equations and wire format.
 
@@ -162,7 +162,7 @@ Read the first four ASCII bytes of any `.kino` file to identify its profile:
 
 | Magic | Purpose | Decoder | Spec & Guide |
 | --- | --- | --- | --- |
-| `KNL4` | Lossless opaque photos (4 parallel bands) | 7.9 KiB Brotli JS + WASM SIMD | [docs/KNL4.md](docs/KNL4.md) · [web/](web/) |
+| `KNL4` | Lossless opaque photos (4 parallel bands) | 7.6 KiB Brotli JS + WASM SIMD | [docs/KNL4.md](docs/KNL4.md) · [web/](web/) |
 | `KNL3` | Lossless photos & RGBA with per-image integer MLP | Single-worker WASM SIMD | [docs/KNL3.md](docs/KNL3.md) |
 | `KNL1` | Fast lossless local prediction (no training) | Pure streaming JavaScript | [docs/KNL1.md](docs/KNL1.md) |
 | `KNA1` | Existing VP8 WebP color + lossless alpha mask | JS mask + native WebP | [docs/KNA1.md](docs/KNA1.md) |
@@ -176,7 +176,7 @@ We keep negative and mixed findings front and center so you know where Kino help
 
 - **Offline encode cost:** Fitting a per-photo model takes ~28.7 s median (16,000 steps) or ~12.3 s with `--quick` (4,000 steps, +1.2% file size on Kodak) on an Apple M4 Pro CPU — suited to build-time / static hero assets, not real-time uploads.
 - **Fast links & cached repeats:** Native lossless WebP renders faster at 80 Mbit/s cold (`124 ms` vs `136 ms`) and on cached repeats (`52–84 ms` vs `68–88 ms`) because it avoids JS/WASM startup and extra return HTML.
-- **Worker memory:** KNL4 reserves `7 MiB` of WebAssembly linear memory across four workers (plus buffers and decoded RGBA). Use it for one primary hero image at a time, not thumbnail grids.
+- **Worker memory** for KNL4 includes `5.5 MiB` of WebAssembly linear memory across four workers, plus buffers and decoded RGBA. Use it for one primary hero image at a time.
 - **Lossless vs. lossy:** If lossy compression is acceptable for your page, a tuned lossy AVIF or WebP will be an order of magnitude smaller than *any* lossless format (including KNL4).
 - **Single-host lab study:** Browser timing measurements come from controlled local HTTP/2 replays on one Apple M4 Pro running Chromium headless shell 156 (with cross-engine pixel verification in Firefox 156). Mobile hardware, Safari, and live WAN field latency remain future work.
 

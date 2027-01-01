@@ -7,7 +7,15 @@
 #define A (H1/8)
 #define B (H2/8)
 #define IN (8+16*8192)
+#ifdef KNL4_OPAQUE
+#define CHANNELS 3
+#define BLUE 0
+#define OUT (4*8192)
+#else
+#define CHANNELS 4
+#define BLUE 3
 #define OUT (8*8192)
+#endif
 #define WIDTH 8192
 #define M 96
 #define CONTEXTS 160
@@ -23,20 +31,33 @@ typedef v128_t V;
 static u8 input[IN+2];
 static union { u32 rgba[OUT/4]; u8 bytes[OUT]; } output;
 struct Track {u8 pixel; i8 error; u8 magnitude;};
-static struct Track row[4][4][WIDTH+6];
+// Opaque streams have no alpha. Reuse its slot for blue so both
+// existing guide planes keep their original indices (green 1, red 2).
+static inline int slot(int ch) {return ch==3?BLUE:ch;}
+static struct Track row[CHANNELS][4][WIDTH+6];
 static u8 quant[1025];
 static const uint16_t log64[48]={0,21,37,52,64,75,85,93,102,109,115,122,128,134,139,144,151,159,167,174,181,188,193,199,207,216,224,233,239,246,253,258,266,276,285,293,301,308,313,319,328,338,347,355,362,370,376,382};
 typedef struct {
     V middle[H1/2][H2/4], middleBias[H2/4], last[2][B];
     int lastBias[2];
     V firstBias[A], phase[2][32][A];
-    V rough[513][A], near[256][A], guide[256][A], alpha[256][A];
+    V rough[513][A], near[256][A], guide[256][A];
+#ifndef KNL4_OPAQUE
+    V alpha[256][A];
+#endif
     _Alignas(128) V table[FN][SLOTS+4][A];
 } Model;
 typedef u32 Estimate;
 static Estimate estimates[2][6145];
-static Model net[4];
+static Model net[CHANNELS];
+// KNL4 admits only opaque RGB bands. Its dedicated reader can
+// discard alpha and grayscale paths without narrowing general KNL3.
+#ifdef KNL4_OPAQUE
+static int w,h,y,dx,dy;
+static const int flags=1;
+#else
 static int w,h,flags,y,dx,dy;
+#endif
 static u32 *map[CONTEXTS];
 // The high eight bits select a page. A table with at most
 // 28 symbols can have at most 27 pages containing an interior boundary.
@@ -67,7 +88,12 @@ static inline int ne(int ch) {
 __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,unsigned count) {
     if(w||width<1||width>WIDTH||height<1||height>WIDTH||width*height>8388608||
        mode<0||mode>=8||(mode&5)==5||size>IN||size<20||count<1||count>M)return 0;
+#ifdef KNL4_OPAQUE
+    if(mode!=flags)return 0;
+    w=width; h=height;
+#else
     w=width; h=height; flags=mode;
+#endif
     // The low bit in a slot selects the sign. XOR with the current
     // orientation implements reflection without recomputing magnitudes.
     for(int i=-512;i<=512;i++){
@@ -91,7 +117,7 @@ __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,un
     dx=half(20);dy=half(22);
     unsigned p=24;
     for(int c=first();c<end();c++){
-        Model *m=&net[c];
+        Model *m=&net[slot(c)];
         int s=ns(c),n=s+ne(c);
         unsigned len=(s+n+6)*H1+H2*(H1+8)+8;
         if(p+len>size)return 0;
@@ -113,7 +139,10 @@ __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,un
                 for(int k=0;k<A;k++)m->table[feature][j][k]=wasm_v128_load(v+8*k);
             }
         }
-        int ms=c==2?s+8:s, mn=c==2?n+8:n;
+        int ms=c==2?s+8:s;
+#ifndef KNL4_OPAQUE
+        int mn=c==2?n+8:n;
+#endif
         // Magnitude-only terms need no current-pixel orientation.
         // Precompute paired terms once and cache the roughness curve.
 #define LOOK(index,raw,rev) m->table[index][quant[(raw)+512]^(rev)][j]
@@ -121,7 +150,9 @@ __attribute__((minsize)) int init(int width,int height,int mode,unsigned size,un
             int k=mag(x-128),l=min(x,255-x);
             m->near[x][j]=wasm_i16x8_add(LOOK(ms,k,0),LOOK(ms+1,l,0));
             if(c>1)m->guide[x][j]=wasm_i16x8_add(LOOK(ms+3,k,0),LOOK(ms+4,l,0));
+#ifndef KNL4_OPAQUE
             if(c&&!(flags&1))m->alpha[x][j]=wasm_i16x8_add(LOOK(mn-2,x,0),LOOK(mn-1,255-x,0));
+#endif
         }
         for(int x=0;x<=512;x++)for(int j=0;j<A;j++)m->rough[x][j]=LOOK(ms+2,x,0);
 #undef LOOK
@@ -256,7 +287,8 @@ __attribute__((noinline))
 static int plane(Model *__restrict m,int ch,int now,int prior,int old,int far,unsigned size,unsigned *__restrict position,u32 *__restrict state) {
     u32 s=*state;
     unsigned pos=*position;
-    struct Track *p=row[ch][now],*up=row[ch][prior],*uu=row[ch][old];
+    int index=slot(ch);
+    struct Track *p=row[index][now],*up=row[index][prior],*uu=row[index][old];
     V rowBias[A];
     for(int j=0;j<A;j++)rowBias[j]=wasm_i16x8_add(m->firstBias[j],m->phase[1][((y*dy)>>11)&31][j]);
     // The ring has three zero-padded predecessor columns. The
@@ -305,10 +337,10 @@ static int plane(Model *__restrict m,int ch,int now,int prior,int old,int far,un
         ADD1(15,ne-uu[x+1].pixel);
         ADD(16,up[x+2].pixel-ne);
         ADD(18,nw-t+tt-uu[x-1].pixel);
-        ADD(20,tt-row[ch][far][x].pixel);
-        ADD(22,row[ch][old][x].error);
+        ADD(20,tt-row[index][far][x].pixel);
+        ADD(22,row[index][old][x].error);
         ADD1(23,up[x+2].error);
-        ADD(24,row[ch][old][x+1].error);
+        ADD(24,row[index][old][x+1].error);
         if(ch>1){
             int c=1;
             struct Track *r=row[c][now],*u=row[c][prior];
@@ -344,7 +376,9 @@ static int plane(Model *__restrict m,int ch,int now,int prior,int old,int far,un
             h0[j]=wasm_i16x8_add(h0[j],m->near[med][j]);
             h1[j]=wasm_i16x8_add(h1[j],m->rough[p[x-1].magnitude+up[x].magnitude+up[x-1].magnitude+up[x+1].magnitude][j]);
             if(ch>1)h0[j]=wasm_i16x8_add(h0[j],m->guide[row[1][now][x].pixel][j]);
+#ifndef KNL4_OPAQUE
             if(ch&&!(flags&1))h1[j]=wasm_i16x8_add(h1[j],m->alpha[row[0][now][x].pixel][j]);
+#endif
         }
         for(int j=0;j<A;j++)h0[j]=wasm_i16x8_add(h0[j],h1[j]);
         int xorMask,offset;
@@ -395,11 +429,11 @@ __attribute__((minsize)) unsigned group(unsigned size) {
     for(unsigned line=0;line<rows;line++,y++){
         int now=y&3,prior=(y+3)&3,old=(y+2)&3,far=(y+1)&3;
         for(int ch=first();ch<end();ch++){
-            if(!plane(&net[ch],ch,now,prior,old,far,size,&pos,&s))return 0;
+            if(!plane(&net[slot(ch)],ch,now,prior,old,far,size,&pos,&s))return 0;
         }
         for(int x=3;x<w+3;x++){
             int a=flags&1?255:row[0][now][x].pixel;
-            int r=flags&2?0:row[2][now][x].pixel-128,b=flags&2?0:row[3][now][x].pixel-128;
+            int r=flags&2?0:row[2][now][x].pixel-128,b=flags&2?0:row[BLUE][now][x].pixel-128;
             int g=row[1][now][x].pixel;
             int mask=a||(flags&4)?255:0;
             output.rgba[line*w+x-3]=((g+r)&mask)|((g&mask)<<8)|(((g+b)&mask)<<16)|((u32)a<<24);

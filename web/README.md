@@ -69,11 +69,13 @@ and fallback. Other decoding errors use the supplied fallback. The page
 must also handle a missing entry module or a failed native image.
 
 KNL4 allows one concurrent four-worker group per loaded module. Its four
-WebAssembly instances use 7 MiB of linear memory in addition to worker
+WebAssembly instances use 5.5 MiB of linear memory in addition to worker
 and image buffers. A second simultaneous request uses the fallback when
 supplied. KNL3 has a single-worker path in `kino-web-sdk/display-learned`.
-These modules need permission to start module workers, to compile
-WebAssembly there and to display blob images for native scaling.
+Bundle each profile separately to avoid downloading both WebAssembly
+kernels for a single image. These modules need permission to start module
+workers, compile WebAssembly in them and display blob images for native
+scaling.
 
 Only opt into `displayParallelCached` or `displayLearnedCached` for
 public immutable images. Provide the expected `rgbaSha256` in trusted

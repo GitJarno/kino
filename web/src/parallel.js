@@ -1,7 +1,7 @@
 // Synchronous KNL4 decoder for build-time verification and callers
 // that already own the complete file. Web display uses four workers.
 import { check } from "./knl3-core.js";
-import { decodeLossless } from "./learned.js";
+import { bandReader } from "./parallel-reader.js";
 import { COMMON, MODEL, PREFIX, chunks, header } from "./knl4-framing.js";
 
 export function decodeParallel(bytes, expected) {
@@ -27,7 +27,9 @@ export function decodeParallel(bytes, expected) {
   const rgba = new Uint8ClampedArray(4 * width * height);
   let offset = 0;
   for (const [i, data] of input.entries()) {
-    const result = decodeLossless(data, { width, height: heights[i] });
+    const sink = bandReader({ width, height: heights[i] });
+    sink.write(data);
+    const result = sink.finish();
     rgba.set(result.rgba, offset);
     offset += result.rgba.length;
   }
