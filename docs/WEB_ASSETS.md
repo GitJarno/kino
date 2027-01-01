@@ -148,7 +148,7 @@ recover information already lost in a WebP source.
 The optional parallel step takes a fitted opaque, three-plane KNL3
 image with at least four rows. It reuses the fitted model and checks
 every output pixel. It trades a little compression and more memory for
-parallel decoding. Budget for four workers and 12 MiB of WebAssembly
+parallel decoding. Budget for four workers and 7 MiB of WebAssembly
 linear memory alone. Keep this option for a single prominent image.
 
 ## Package
