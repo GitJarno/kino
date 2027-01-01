@@ -50,6 +50,15 @@ band encoding and framing, `repackMs` is zero and `verifyMs` includes
 the final WebAssembly decode and independent JavaScript checks of all
 four bands. The preparation times above used the earlier builder.
 
+By default, the builder finishes all native checks before fitting.
+On a build host with spare CPU and memory, add `--overlap` to fit the
+model while encoding and checking WebP and PNG. Both tasks finish before
+band packing. This can shorten the build while increasing peak memory
+or total CPU time. Measure wall time around the whole command because
+the reported stages can overlap. The option works with `--quick` and
+requires a fresh fit without `--avif`. On a single CPU the builder
+keeps the usual order.
+
 | Output | Purpose |
 |---|---|
 | `result/image.kino` | Verified KNL4 file, even when the native page wins |

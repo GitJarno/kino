@@ -5,20 +5,26 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { dimensions } from "../src/knl4-framing.js";
 import { decodeParallel } from "../src/parallel.js";
 import { isMain } from "./is-main.mjs";
-import { prepareParallel } from "./knl3/prepare.mjs";
+import { fitParallel, prepareParallel } from "./knl3/prepare.mjs";
 import { packWeb } from "./pack-web.mjs";
 import { staticInput } from "./static-input.mjs";
 
 const require = createRequire(import.meta.url);
 const sha256 = b => createHash("sha256").update(b).digest("hex");
-const usage = "usage: prepare-photo.mjs INPUT NEW_DIRECTORY ALT [--br] [--public-cache] [--avif] [--quick | --reuse PHOTO.kino]";
+const usage = "usage: prepare-photo.mjs INPUT NEW_DIRECTORY ALT [--br] [--public-cache] [--avif | --overlap] [--quick | --reuse PHOTO.kino]";
 const options = { br: { type: "boolean" }, "public-cache": { type: "boolean" },
-  avif: { type: "boolean" }, quick: { type: "boolean" }, reuse: { type: "string" } };
+  avif: { type: "boolean" }, overlap: { type: "boolean" }, quick: { type: "boolean" }, reuse: { type: "string" } };
+
+function checkFit({ quick = false, reuse, overlap = false, avif }) {
+  assert(typeof quick === "boolean" && !(quick && reuse), "--quick requires a fresh fit");
+  assert(typeof overlap === "boolean" && !(overlap && (reuse || avif)), "--overlap requires a fresh fit without --avif");
+}
 
 export function parse(args) {
   const { values, positionals, tokens } = parseArgs({ args, options, allowPositionals: true, tokens: true });
@@ -26,8 +32,8 @@ export function parse(args) {
   const [input, dir, alt] = positionals;
   assert(positionals.length === 3 && input && dir && !alt.includes("\0") &&
     new Set(flags).size === flags.length && (values.reuse === undefined || values.reuse), usage);
-  assert(!values.quick || !values.reuse, "--quick requires a fresh fit");
-  return { input, dir, alt, quick: !!values.quick, reuse: values.reuse, avif: !!values.avif, brotli: !!values.br,
+  checkFit(values);
+  return { input, dir, alt, quick: !!values.quick, reuse: values.reuse, avif: !!values.avif, overlap: !!values.overlap, brotli: !!values.br,
     publicCache: !!values["public-cache"] };
 }
 
@@ -78,8 +84,8 @@ async function nativeOptions(source, avif, sharp) {
 }
 
 export async function buildPhoto(config) {
-  const { input, dir, alt, reuse, avif, publicCache, brotli, quick = false } = config;
-  assert(typeof quick === "boolean" && !(quick && reuse), "--quick requires a fresh fit");
+  const { input, dir, alt, reuse, avif, publicCache, brotli, quick, overlap } = config;
+  checkFit(config);
   try {
     await lstat(dir);
     throw Error("choose a new output directory");
@@ -100,11 +106,27 @@ export async function buildPhoto(config) {
     kino = await readFile(reuse);
     verifyKino(kino, expected, rgba);
   }
-  // Reject unsupported native encoders, tags and round trips before fitting.
-  const natives = await nativeOptions({ ...expected, rgba }, avif, sharp);
+  const steps = quick ? 4000 : 16000, python = process.env.PYTHON || "python3";
+  const sourcePixels = { ...expected, rgba };
+  let natives, finish;
+  if (overlap && availableParallelism() > 1 &&
+      sharp.format.webp?.output.buffer && sharp.format.png?.output.buffer) {
+    const controller = new AbortController();
+    try {
+      [natives, finish] = await Promise.all([
+        nativeOptions(sourcePixels, false, sharp),
+        fitParallel(rgba, width, height, { python, steps, signal: controller.signal }),
+      ]);
+    } catch (error) {
+      controller.abort();
+      throw error;
+    }
+  } else {
+    // Check optional AVIF support and exact pixels before an expensive fit.
+    natives = await nativeOptions(sourcePixels, avif, sharp);
+  }
   if (!reuse) {
-    const steps = quick ? 4000 : 16000, python = process.env.PYTHON || "python3";
-    const { data, details } = prepareParallel(rgba, width, height, { python, steps });
+    const { data, details } = finish ? finish() : prepareParallel(rgba, width, height, { python, steps });
     fitting = { steps, ...details };
     kino = data;
   }
