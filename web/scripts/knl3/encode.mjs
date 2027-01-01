@@ -2,20 +2,35 @@ import { HEADER, MAGIC, LIMIT, checksum, check } from "../../src/knl3-core.js";
 const COUNT = 160,
   SYMS = 28,
   LEVELS = 4096;
-function model(s) {
-  const total = s.reduce((a, b) => a + b, 0);
+
+// Precompute the reference costs using the same operations on integer
+// frequencies. Scan order still decides exact ties.
+const price = new Float64Array(LEVELS + 1);
+const gainUp = new Float64Array(LEVELS + 1);
+const gainDown = new Float64Array(LEVELS + 1);
+for (let n = 1; n <= LEVELS; n++) {
+  price[n] = Math.log2(LEVELS / n);
+  gainUp[n] = Math.log2((n + 1) / n);
+  gainDown[n] = Math.log2((n - 1) / n);
+}
+
+function normalize(s, f) {
+  let total = 0, balance = LEVELS;
+  for (let i = 0; i < SYMS; i++) total += s[i];
   check(total > 0);
-  const f = Array.from(s, (x) => (x ? Math.max(1, Math.floor((x * LEVELS) / total)) : 0));
-  let balance = LEVELS - f.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < SYMS; i++) {
+    f[i] = s[i] ? Math.max(1, Math.floor((s[i] * LEVELS) / total)) : 0;
+    balance -= f[i];
+  }
   while (balance) {
     const step = balance > 0 ? 1 : -1;
-    let best = -Infinity,
-      k = -1;
+    const gain = step > 0 ? gainUp : gainDown;
+    let best = -Infinity, k = -1;
     for (let i = 0; i < SYMS; i++)
       if (s[i] && f[i] + step > 0) {
-        const gain = s[i] * Math.log2((f[i] + step) / f[i]);
-        if (gain > best) {
-          best = gain;
+        const delta = s[i] * gain[f[i]];
+        if (delta > best) {
+          best = delta;
           k = i;
         }
       }
@@ -23,6 +38,25 @@ function model(s) {
     f[k] += step;
     balance -= step;
   }
+}
+
+// Only the cost survives a trial merge. Count the four mask bytes and
+// the exact width of every stored frequency. The final one is implicit.
+function mergedCost(s, f) {
+  normalize(s, f);
+  let cost = 0, bytes = 4, offset = 0;
+  for (let i = 0; i < SYMS; i++)
+    if (f[i]) {
+      cost += s[i] * price[f[i]];
+      offset += f[i];
+      if (offset < LEVELS) bytes += f[i] <= 128 ? 1 : 2;
+    }
+  return cost + 8 * bytes;
+}
+
+function model(s) {
+  const f = new Uint16Array(SYMS);
+  normalize(s, f);
   const bytes = [],
     start = [];
   const mask = f.reduce((m, x, i) => (x ? m | (1 << i) : m), 0);
@@ -53,12 +87,13 @@ function tables(counts) {
     if (counts[i].some(Boolean)) {
       group.push({ ...model(counts[i]), members: [i] });
     }
-  const pairs = Array.from({ length: group.length }, () => []);
+  const pairs = Array.from({ length: group.length }, () => new Float64Array(group.length));
+  const sum = new Uint32Array(SYMS), freq = new Uint16Array(SYMS);
   function pair(i, j) {
     const a = group[i],
       b = group[j];
-    const c = model(a.s.map((x, k) => x + b.s[k]));
-    pairs[i][j] = { delta: c.cost - a.cost - b.cost, c };
+    for (let k = 0; k < SYMS; k++) sum[k] = a.s[k] + b.s[k];
+    pairs[i][j] = mergedCost(sum, freq) - a.cost - b.cost;
   }
   for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) pair(i, j);
   for (let active = group.length; ; active--) {
@@ -69,7 +104,7 @@ function tables(counts) {
       if (group[i])
         for (let j = i + 1; j < group.length; j++)
           if (group[j]) {
-            const { delta } = pairs[i][j];
+            const delta = pairs[i][j];
             if (delta < best) {
               best = delta;
               u = i;
@@ -77,7 +112,8 @@ function tables(counts) {
             }
           }
     if (u < 0) break;
-    group[u] = { ...pairs[u][v].c, members: [...group[u].members, ...group[v].members] };
+    const combined = group[u].s.map((x, k) => x + group[v].s[k]);
+    group[u] = { ...model(combined), members: [...group[u].members, ...group[v].members] };
     group[v] = null;
     for (let k = 0; k < group.length; k++) if (k !== u && group[k]) pair(Math.min(u, k), Math.max(u, k));
   }
@@ -103,13 +139,15 @@ function pack(words, { models, map }) {
       n = extra(z),
       t = token(z, n);
     if (n) {
-      if (s >= 2 ** (32 - n)) shrink();
+      if (s >= (0x80000000 >>> (n - 1))) shrink();
       s = s * (1 << n) + (z & ((1 << n) - 1));
     }
     const m = models[map[x >>> 8]],
       f = m.f[t];
     if (s >= f * 1048576) shrink();
-    s = Math.floor(s / f) * LEVELS + (s % f) + m.start[t];
+    // Substitute s - q*f for the remainder to use one division.
+    const q = Math.floor(s / f);
+    s += q * (LEVELS - f) + m.start[t];
   }
   v.setUint32(p - 4, s, true);
   v.setUint32(p - 8, bytes.length - p + 8, true);
