@@ -1,31 +1,31 @@
 // Opt-in KNL4 hero. Use this same module bundle in the window and in
 // each dedicated worker. One concurrent four-worker group per module.
 import { check } from "./knl3-core.js";
-import { decodeLosslessStream } from "./learned.js";
+import { bandReader } from "./parallel-reader.js";
 import { showCached, showCanvas, showNative } from "./learned-display.js";
 import { fetchBody } from "./native-image.js";
 import { BANDS, dimensions, distribute } from "./knl4-framing.js";
 
+// A message is already a transferable chunk for the incremental reader.
+// Only the sender's null after verified EOF can publish a band.
 export function serveParallel() {
   const stop = () => { self.onmessage = self.onmessageerror = null; };
-  const input = new ReadableStream({
-    start(c) {
-      self.onmessage = ({ data }) => {
-        if (data instanceof Uint8Array) c.enqueue(data);
-        else {
-          stop();
-          if (data === null) c.close();
-          else c.error(Error("Invalid band message"));
-        }
-      };
-      self.onmessageerror = () => { stop(); c.error(Error("Unreadable band message")); };
-    },
-    cancel: stop,
-  });
-  decodeLosslessStream(input).then(
-    ({ rgba }) => self.postMessage(rgba, [rgba.buffer]),
-    () => self.postMessage(null),
-  ).finally(stop);
+  const fail = () => { stop(); self.postMessage(null); };
+  let sink;
+  try { sink = bandReader(); }
+  catch { fail(); return; }
+  self.onmessageerror = fail;
+  self.onmessage = ({ data }) => {
+    try {
+      if (data instanceof Uint8Array) sink.write(data);
+      else {
+        check(data === null);
+        const { rgba } = sink.finish();
+        stop();
+        self.postMessage(rgba, [rgba.buffer]);
+      }
+    } catch { fail(); }
+  };
 }
 
 let busy = false;
