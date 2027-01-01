@@ -2,7 +2,32 @@
 import unittest
 import numpy as np
 import torch
-from fit import Network, blob, final_layer, quantize
+from fit import Network, blob, final_layer, fit_predictor, nll, quantize
+
+
+class Training(unittest.TestCase):
+    def test_vector_update_matches_pytorch(self):
+        # Exercise all six feature widths, including the two alpha inputs.
+        rng = torch.Generator().manual_seed(4)
+        for width, steps in [(57, 1), (59, 9), (79, 16), (81, 31), (95, 128), (97, 33)]:
+            with self.subTest(width=width, steps=steps):
+                x = torch.randint(-382, 383, (2071, width), generator=rng).float() / 64
+                y = torch.randint(-128, 128, (2071,), generator=rng).float()
+                torch.manual_seed(17)
+                expected = Network(width)
+                optimizer = torch.optim.AdamW(expected.parameters(), lr=.012)
+                schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps, eta_min=.00075)
+                for _ in range(steps):
+                    sample = torch.randint(len(y), (1024,))
+                    optimizer.zero_grad()
+                    loss = nll(y.index_select(0, sample), *expected(x.index_select(0, sample)))
+                    loss.backward()
+                    optimizer.step()
+                    schedule.step()
+                torch.manual_seed(17)
+                actual = fit_predictor(x, y, steps)
+                for a, b in zip(actual.parameters(), expected.parameters(), strict=True):
+                    torch.testing.assert_close(a, b, rtol=0, atol=0)
 
 
 class Parameters(unittest.TestCase):

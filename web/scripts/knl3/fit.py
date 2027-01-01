@@ -191,6 +191,34 @@ def quantize(net,x,g,verbose=False):
     payload=b''.join((blob(w0.T,'i1'),blob(b0,'<i2'),blob(w1,'i1'),blob(b1,'<i4'),blob(w2,'<i2'),blob(b2,'<i4')))
     return payload
 
+def fit_predictor(x,y,steps):
+    net=Network(x.shape[1])
+    # The six dense tensors use identical AdamW settings. Give them views
+    # of one CPU vector, so every moment update runs once per step.
+    params=list(net.parameters())
+    weights=torch.nn.utils.parameters_to_vector(params).detach()
+    torch.nn.utils.vector_to_parameters(weights,params)
+    m=torch.zeros_like(weights)
+    v=torch.zeros_like(weights)
+    lr=.012
+    for i in range(steps):
+        sample=torch.randint(len(y),(1024,))
+        loss=nll(torch.index_select(y,0,sample),*net(torch.index_select(x,0,sample)))
+        for p in params:
+            p.grad=None
+        loss.backward()
+        grad=torch.cat([p.grad.view(-1) for p in params])
+        # Preserve the order of the single-tensor AdamW operations and the
+        # recursive cosine schedule. Reassociation changes fitted models.
+        step=i+1
+        weights.mul_(1-lr*.01)
+        m.lerp_(grad,1-.9)
+        v.mul_(.999).addcmul_(grad,grad,value=1-.999)
+        denom=(v.sqrt()/(1-.999**step)**.5).add_(1e-8)
+        weights.addcdiv_(m,denom,value=-lr/(1-.9**step))
+        lr=(1+math.cos(math.pi*step/steps))/(1+math.cos(math.pi*i/steps))*(lr-.00075)+.00075
+    return net
+
 def train(rgba,steps=16000,preserve=False,seed=0):
     if (rgba.dtype != np.uint8 or rgba.ndim != 3 or rgba.shape[2] != 4
             or not 1 <= rgba.shape[0] <= 8192 or not 1 <= rgba.shape[1] <= 8192
@@ -205,16 +233,7 @@ def train(rgba,steps=16000,preserve=False,seed=0):
         if not len(y):
             x=torch.zeros((1,x.shape[1]))
             y=torch.zeros((1,))
-        net=Network(x.shape[1])
-        opt=torch.optim.AdamW(net.parameters(),lr=.012)
-        sch=torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps,eta_min=.00075)
-        for i in range(steps):
-            sample=torch.randint(len(y),(1024,))
-            loss=nll(torch.index_select(y,0,sample),*net(torch.index_select(x,0,sample)))
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-            sch.step()
+        net=fit_predictor(x,y,steps)
         with torch.no_grad():
             mu,scale=net(x)
             approx=nll(y,mu,scale).item()
