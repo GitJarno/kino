@@ -14,6 +14,24 @@ const signed16 = (x) => (x << 16) >> 16;
 const clip = (x, l, h) => Math.max(l, Math.min(x, h));
 const leaky = (x) => (x < 0 ? x >> 3 : x);
 
+// The signed inputs lie in [-512, 512]. Compute their 48 magnitude
+// bins once, and place negative deltas in a separate half of the table.
+const bins = 2 * log64.length;
+const bucket = Uint8Array.from({ length: 1025 }, (_, i) => {
+  const x = Math.min(Math.abs(i - 512), 255);
+  let code = x;
+  if (x >= 16) {
+    let unit = 2;
+    code = 16;
+    while (x >= 16 * unit) {
+      unit *= 2;
+      code += 8;
+    }
+    code += Math.floor(x / unit) - 8;
+  }
+  return code + (i < 512 ? log64.length : 0);
+});
+
 function parseNetwork(view, ch, opaque, start) {
   const ns = 25 + 8 * Math.max(0, ch - 1) + 2 * (ch > 1);
   const vars = ns + 3 + (ch > 1 ? 2 : 0) + (ch && !opaque ? 2 : 0);
@@ -44,48 +62,59 @@ function parseNetwork(view, ch, opaque, start) {
   const act0 = new Int32Array(H1),
     act1 = new Int32Array(H2),
     out = new Int32Array(2);
-  // Direct lookup indexed by every input delta, independent of the WASM
-  // feature expansion and SIMD lane reductions.
-  const table = new Int16Array(vars * 1025 * H1);
+  const table = new Int16Array(vars * bins * H1);
   for (let i = 0; i < vars; i++)
-    for (let d = -512; d <= 512; d++) {
-      const x = Math.min(Math.abs(d), 255);
-      let code = x;
-      if (x >= 16) {
-        let unit = 2;
-        code = 16;
-        while (x >= 16 * unit) {
-          unit *= 2;
-          code += 8;
-        }
-        code += Math.floor(x / unit) - 8;
-      }
-      const idx = (i * 1025 + d + 512) * H1;
+    for (let bin = 0; bin < bins; bin++) {
+      // The final magnitude-only features ignore the sign, so orienting
+      // the entire row when indexing this table leaves those terms intact.
+      const code = bin % log64.length, sign = bin < log64.length ? 1 : -1;
+      const idx = (i * bins + bin) * H1;
       for (let j = 0; j < H1; j++) {
-        const factor = W0[(ns + i) * H1 + j] + (i < ns ? W0[i * H1 + j] * (d < 0 ? -1 : 1) : 0);
+        const factor = W0[(ns + i) * H1 + j] + (i < ns ? W0[i * H1 + j] * sign : 0);
         table[idx + j] = Math.floor((factor * log64[code] + 8) / 16);
       }
     }
-  function predict(features, x, y) {
-    check(features.length === vars);
-    act0.set(b0);
-    for (let axis = 0; axis < 2; axis++) {
-      const step = view.getUint16(20 + 2 * axis, true);
-      const phase = Math.floor(((axis ? y : x) * step) / 2048) % 32;
-      for (let k = 0; k < 2; k++) {
-        const level = Math.abs(((phase + 8 * k) % 32) - 16);
-        const row = (vars + ns + 2 * axis + k) * H1;
-        for (let j = 0; j < H1; j++) act0[j] += level * W0[row + j];
-      }
+  // Build one list of signed deltas and magnitudes per model. The same
+  // storage is reused at each pixel and the count is checked before use.
+  const features = new Int16Array(vars);
+
+  // The two triangle waves on either axis repeat every 32 phase codes.
+  const dx = view.getUint16(20, true), dy = view.getUint16(22, true);
+  function phases(axis) {
+    const row = (vars + ns + 2 * axis) * H1;
+    const values = new Int16Array(32 * H1);
+    for (let phase = 0; phase < 32; phase++) {
+      const a = Math.abs(phase - 16), b = Math.abs(((phase + 8) % 32) - 16);
+      for (let j = 0; j < H1; j++) values[phase * H1 + j] = a * W0[row + j] + b * W0[row + H1 + j];
     }
+    return values;
+  }
+  const horizontal = phases(0), vertical = phases(1);
+  // A zero-initialized tail points to table row 0. Its magnitude is zero,
+  // so pad the last group to four without contributing to the sum.
+  const starts = new Int32Array(Math.ceil(vars / 4) * 4);
+  const prediction = { ctx: 0, center: 0, flip: 1 };
+  function predict(turn, x, y) {
+    const col = (Math.floor(x * dx / 2048) % 32) * H1;
+    const row = (Math.floor(y * dy / 2048) % 32) * H1;
+    for (let j = 0; j < H1; j++) act0[j] = b0[j] + horizontal[col + j] + vertical[row + j];
     for (let i = 0; i < vars; i++) {
-      const start = (i * 1025 + features[i] + 512) * H1;
-      for (let j = 0; j < H1; j++) act0[j] += table[start + j];
+      const code = bucket[512 + turn * features[i]];
+      starts[i] = (i * bins + code) * H1;
+    }
+    for (let i = 0; i < starts.length; i += 4) {
+      const a = starts[i], b = starts[i + 1], c = starts[i + 2], d = starts[i + 3];
+      for (let j = 0; j < H1; j++) act0[j] += table[a + j] + table[b + j] + table[c + j] + table[d + j];
     }
     for (let i = 0; i < H1; i++) act0[i] = leaky(signed16(act0[i]));
     for (let i = 0; i < H2; i++) {
       let total = b1[i];
-      for (let j = 0; j < H1; j++) total += W1[i * H1 + j] * act0[j];
+      for (let j = 0; j < H1; j += 4) {
+        total += W1[i * H1 + j] * act0[j];
+        total += W1[i * H1 + j + 1] * act0[j + 1];
+        total += W1[i * H1 + j + 2] * act0[j + 2];
+        total += W1[i * H1 + j + 3] * act0[j + 3];
+      }
       act1[i] = leaky(clip(total >> 8, -32768, 32767));
     }
     for (let i = 0; i < 2; i++) {
@@ -99,9 +128,12 @@ function parseNetwork(view, ch, opaque, start) {
     const q = Math.min(1016, Math.floor((u * (u + 256) + 4096) / 8192)) * (a < 0 ? -1 : 1);
     const center = Math.floor((q + 4) / 8),
       f = q - 8 * center;
-    return [rate * 5 + Math.abs(f), center, f < 0 ? -1 : 1];
+    prediction.ctx = rate * 5 + Math.abs(f);
+    prediction.center = center;
+    prediction.flip = f < 0 ? -1 : 1;
+    return prediction;
   }
-  return { end: p, predict };
+  return { end: p, features, predict };
 }
 
 export function oracle(data) {
@@ -213,7 +245,8 @@ export function oracle(data) {
     for (let y = block; y < Math.min(h, block + rows); y++) {
       for (let c = opaque; c < channels; c++) {
         const d = planes[c],
-          e = errors[c];
+          e = errors[c],
+          { features, predict } = models[c];
         for (let x = 0; x < w; x++) {
           const i = (y + 3) * stride + x + 3,
             t = i - stride;
@@ -232,64 +265,64 @@ export function oracle(data) {
             T = e[t],
             D = e[t - 1],
             N = e[t + 1];
-          const features = [
-            l - nw,
-            u - nw,
-            ne - u,
-            l - ll,
-            u - tt,
-            L,
-            T,
-            D,
-            N,
-            l + u - nw - med,
-            l - med,
-            u - med,
-            ne - med,
-            ll - med,
-            tt - med,
-            ne - d[t - stride + 1],
-            d[t + 2] - ne,
-            nw - l + ll - d[t - 2],
-            nw - u + tt - d[t - stride - 1],
-            ll - d[i - 3],
-            tt - d[t - 2 * stride],
-            e[i - 2],
-            e[t - stride],
-            e[t + 2],
-            e[t - stride + 1],
-          ];
+          let used = 0;
+          features[used++] = l - nw;
+          features[used++] = u - nw;
+          features[used++] = ne - u;
+          features[used++] = l - ll;
+          features[used++] = u - tt;
+          features[used++] = L;
+          features[used++] = T;
+          features[used++] = D;
+          features[used++] = N;
+          features[used++] = l + u - nw - med;
+          features[used++] = l - med;
+          features[used++] = u - med;
+          features[used++] = ne - med;
+          features[used++] = ll - med;
+          features[used++] = tt - med;
+          features[used++] = ne - d[t - stride + 1];
+          features[used++] = d[t + 2] - ne;
+          features[used++] = nw - l + ll - d[t - 2];
+          features[used++] = nw - u + tt - d[t - stride - 1];
+          features[used++] = ll - d[i - 3];
+          features[used++] = tt - d[t - 2 * stride];
+          features[used++] = e[i - 2];
+          features[used++] = e[t - stride];
+          features[used++] = e[t + 2];
+          features[used++] = e[t - stride + 1];
           for (let j = c - 1; j > 0; j--) {
             const q = planes[j],
               z = q[i];
-            features.push(
-              errors[j][i],
-              z - q[i - 1],
-              z - q[t],
-              z - q[t - 1],
-              z - q[t + 1],
-              errors[j][i - 1],
-              errors[j][t],
-              errors[j][i + 1],
-            );
+            features[used++] = errors[j][i];
+            features[used++] = z - q[i - 1];
+            features[used++] = z - q[t];
+            features[used++] = z - q[t - 1];
+            features[used++] = z - q[t + 1];
+            features[used++] = errors[j][i - 1];
+            features[used++] = errors[j][t];
+            features[used++] = errors[j][i + 1];
           }
           if (c > 1) {
             const bound = planes[1][i] + med - 128;
-            features.push(bound, 255 - bound);
+            features[used++] = bound;
+            features[used++] = 255 - bound;
           }
           const turn = (c === 1 ? l + u < 2 * nw : l < u) ? -1 : 1;
-          for (let k = 0; k < features.length; k++) features[k] *= turn;
-          features.push(
-            Math.abs(med - 128),
-            Math.min(med, 255 - med),
-            Math.abs(L) + Math.abs(T) + Math.abs(D) + Math.abs(N),
-          );
+          features[used++] = Math.abs(med - 128);
+          features[used++] = Math.min(med, 255 - med);
+          features[used++] = Math.abs(L) + Math.abs(T) + Math.abs(D) + Math.abs(N);
           if (c > 1) {
             const y = planes[1][i];
-            features.push(Math.abs(y - 128), Math.min(y, 255 - y));
+            features[used++] = Math.abs(y - 128);
+            features[used++] = Math.min(y, 255 - y);
           }
-          if (c && !opaque) features.push(planes[0][i], 255 - planes[0][i]);
-          const [ctx, center, flip] = models[c].predict(features, x, y);
+          if (c && !opaque) {
+            features[used++] = planes[0][i];
+            features[used++] = 255 - planes[0][i];
+          }
+          check(used === features.length);
+          const { ctx, center, flip } = predict(turn, x, y);
           const z = symbol(ctx),
             delta = z % 2 ? -(z + 1) / 2 : z / 2;
           d[i] = med + turn * (center + flip * delta);
