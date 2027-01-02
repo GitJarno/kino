@@ -109,5 +109,6 @@ export function displayLearnedNative(canvas, src, fallback, options = {}) {
 }
 
 export function displayLearnedCached(canvas, src, fallback, options = {}) {
+  if (options.wideCache === true) return Promise.reject(Error("Wide pixel caching requires KNL4"));
   return showCached(receive, canvas, src, fallback, options);
 }

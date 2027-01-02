@@ -111,6 +111,19 @@ bootstrap and disabled scripting. The example uses native image scaling.
 Use `displayParallel` for direct, unscaled canvas display or
 `displayParallelCached` with a trusted `rgbaSha256` for the
 [public pixel cache](KNL3.md#optional-storage-of-decoded-pixels).
+
+For **public, immutable** KNL4 images only, pass `wideCache: true`
+to `displayParallelCached` to raise the per-image cap from 786,432 to
+1,572,864 pixels. This explicitly stores decoded pixels even if the
+HTTP cache would discard them. The default still uses one slot.
+Images above 3 MiB of decoded RGBA use a pair of existing slots
+(0 and 1, or 2 and 3). The tail is written first. A failed write or
+collision can leave just one part. The reader needs both entries,
+the exact length of each part, and the trusted digest of the complete
+image. Both lookups must match within 32 ms, with 96 ms in total
+including verification. They share the two available reads. A miss
+takes the ordinary decoder path. The file format is unchanged.
+
 The receiver permits one active four-worker group per loaded module.
 Concurrent requests take the native fallback if supplied. Cancel an
 obsolete request explicitly. Aborts and changes to the backing dimensions

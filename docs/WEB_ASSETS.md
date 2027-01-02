@@ -82,8 +82,20 @@ when negative. `shippedBytes` is the selected estimate. To measure
 browser behavior, use the [separate timing test](#choose-with-measured-display-times).
 
 For public, immutable inputs up to 786,432 pixels, `--public-cache`
-also enables the early preload on a cache miss. Never turn this on for
-private media. Reuse an existing fit without Python by supplying
+also enables the early preload on a cache miss. For a larger KNL4
+photo up to 1,572,864 pixels, use `--public-cache-wide` instead. Both
+options store decoded pixels independently of HTTP cache directives.
+Never enable either option for private or revocable media.
+
+The wide option may help when people return to the same large photo.
+It uses two of the four existing 3 MiB slots for photos above 786,432
+pixels. This can evict two smaller photos at once. The limit stays at
+12 MiB of stored pixels per origin, plus browser overhead. Budget
+separately for copies in memory during reading, verification and
+writing. Both the script and page can grow. Measure first views,
+return visits and a native alternative on the intended devices.
+
+Reuse an existing fit without Python by supplying
 `--reuse PATH.kino`. The command still compares all RGBA samples to the
 source, tests native alternatives and regenerates the delivery page.
 
@@ -216,7 +228,8 @@ dynamic imports. Keep a native page for other clients.
 | `--br` | Select using compressed HTML and JS costs and emit Brotli sidecars alongside the originals. |
 | `--dark` | Use a #111 page background for light artwork such as white film titles. This changes both alternatives and their style hashes. |
 | `--public-cache` | Opt into [verified decoded pixels](KNL3.md#optional-storage-of-decoded-pixels) for public, immutable KNL3 or KNL4 sources up to 3 MiB decoded. Omit the Kino file preload so a hit saves the request even if the HTTP cache has evicted the file. On a miss, the request starts later. |
-| `--preload-miss` | With `--public-cache`, check the public pixel slot while the decoder loads. On a prompt miss or stale entry, hint that the browser can start the file request. |
+| `--public-cache-wide` | Opt into [one or two slots](KNL4.md#encoder-and-display) for public, immutable KNL4 images up to 6 MiB decoded. Choose only one cache option. |
+| `--preload-miss` | With either cache option, check the home slot while the decoder loads. On a prompt miss or stale entry, hint that the browser can start the file request. A matching header alone never authorizes a hit. |
 | `--force-kino` | Emit the Kino path even when more expensive, for conformance checks. |
 
 Use a trusted HTTPS origin. Serve files relative to the generated page.

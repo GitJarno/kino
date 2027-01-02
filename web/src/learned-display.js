@@ -38,11 +38,11 @@ export function showNative(receive, canvas, src, fallback, options) {
 // Explicit opt-in for a public, immutable image. The expected raw pixel
 // digest belongs in the trusted page, independently of both response bodies.
 export function showCached(receive, canvas, src, fallback, options) {
-  const { rgbaSha256, signal } = options;
+  const { rgbaSha256, signal, wideCache } = options;
   let hit, readMs;
   async function load(url, width, height, opts) {
     const start = performance.now();
-    const saved = await readPixels(rgbaSha256, width, height, { signal });
+    const saved = await readPixels(rgbaSha256, width, height, { signal, wideCache });
     readMs = performance.now() - start;
     hit = !!saved;
     return saved ?? receive(url, width, height, opts);
@@ -52,7 +52,7 @@ export function showCached(receive, canvas, src, fallback, options) {
     // Neither wait for storage before paint nor hold RGBA in a potentially
     // suspended document's animation-frame queue.
     const stored = hit ? null : new Promise(resolve => {
-      setTimeout(() => resolve(signal?.aborted ? false : writePixels(rgbaSha256, image)), 0);
+      setTimeout(() => resolve(signal?.aborted ? false : writePixels(rgbaSha256, image, { wideCache })), 0);
     });
     return { ...result, hit, readMs, stored };
   }

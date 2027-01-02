@@ -334,3 +334,107 @@ test("digest must finish before abort or the total deadline, even when timers ar
   set("crypto", { subtle: { async digest() { elapse(96); return actual; } } });
   assert.equal(await read(), null);
 });
+
+test("large writes require opt-in and occupy two bounded slots, with the home committed last", async t => {
+  const { records } = setup(t);
+  const wide = { wideCache: true };
+  for (const [width, height] of [[1024, 769], [2048, 768]]) {
+    records.clear();
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    rgba[0] = 27;
+    rgba[rgba.length - 1] = 42;
+    const id = digest(rgba), home = parseInt(id[0], 16) % 4;
+    for (const wideCache of [undefined, false, 1, "true"]) {
+      assert.equal(await writePixels(id, { width, height, rgba }, { wideCache }), false);
+    }
+    assert.equal(records.size, 0);
+    assert(await writePixels(id, { width, height, rgba }, wide));
+    assert.deepEqual([...records.keys()].map(k => Number(k.at(-1))), [home ^ 1, home]);
+    const [tail, head] = records.values();
+    assert.equal(head.body.length, 3 * 1024 * 1024);
+    assert.equal(tail.body.length, rgba.length - head.body.length);
+    assert.equal(await readPixels(id, width, height), null);
+    assert.equal(digest((await other.readPixels(id, width, height, wide)).rgba), id);
+  }
+  const n = new Uint8ClampedArray(2048 * 769 * 4);
+  assert.equal(await writePixels(digest(n), { width: 2048, height: 769, rgba: n }, wide), false);
+  assert.equal(await readPixels(digest(n), 2048, 769, wide), null);
+});
+
+test("both halves require complete metadata, exact boundaries and one trusted digest", async t => {
+  const { records } = setup(t);
+  const width = 1024, height = 769, rgba = new Uint8ClampedArray(width * height * 4);
+  const id = digest(rgba), wide = { wideCache: true };
+  const lookup = () => readPixels(id, width, height, wide);
+  assert(await writePixels(id, { width, height, rgba }, wide));
+  const parts = [...records];
+  for (const [key, record] of parts) {
+    // An ordinary miss can return while its sibling is still unwinding.
+    const miss = async () => {
+      assert.equal(await lookup(), null);
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    records.delete(key);
+    await miss();
+    records.set(key, record);
+    const tag = record.headers.get("X-Kino-Pixels");
+    record.headers.set("X-Kino-Pixels", "old");
+    await miss();
+    record.headers.set("X-Kino-Pixels", tag);
+    const body = record.body;
+    record.body = body.subarray(1);
+    await miss();
+    record.body = body;
+    record.body[0] ^= 1;
+    await miss();
+    record.body[0] ^= 1;
+    assert.equal(digest((await lookup()).rgba), id);
+  }
+  // An incorrectly split stream can have the correct concatenated hash.
+  const [[, tail], [, head]] = parts;
+  head.body = head.body.subarray(1);
+  tail.body = new Uint8Array(tail.body.length + 1);
+  assert.equal(await lookup(), null);
+});
+
+test("a small image can evict one part without exposing the other part", async t => {
+  const { records } = setup(t);
+  const width = 1024, height = 769, rgba = new Uint8ClampedArray(width * height * 4);
+  const id = digest(rgba), opts = { wideCache: true }, home = parseInt(id[0], 16) % 4;
+  assert(await writePixels(id, { width, height, rgba }, opts));
+  const small = new Uint8ClampedArray([0, 0, 0, 255]);
+  // Fill the partner slot using the original single-slot writer.
+  for (let i = 0; i < 256; i++) {
+    small[0] = i;
+    const key = digest(small);
+    if (parseInt(key[0], 16) % 4 !== (home ^ 1)) continue;
+    const item = { width: 1, height: 1, rgba: small };
+    assert(await other.writePixels(key, item));
+    assert.equal(records.size, 2);
+    assert.equal(await readPixels(id, width, height, opts), null);
+    assert.deepEqual(await other.readPixels(key, 1, 1, opts), item);
+    return;
+  }
+  assert.fail("no colliding one-pixel fixture");
+});
+
+test("a large lookup shares the deadline and both read credits with ordinary reads", async t => {
+  const { storage, tick } = await seed(t);
+  const original = storage.match;
+  const waiting = [Promise.withResolvers(), Promise.withResolvers()];
+  let calls = 0;
+  storage.match = () => waiting[calls++].promise;
+  const pending = readPixels(hash, 1024, 769, { wideCache: true });
+  assert.equal(await read(), null);
+  assert.equal(calls, 2);
+  tick(32);
+  assert.equal(await pending, null);
+  waiting[0].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await read(), null);
+  assert.equal(calls, 2);
+  waiting[1].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  storage.match = original;
+  assert.deepEqual(await read(), image);
+});

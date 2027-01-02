@@ -7,6 +7,8 @@ import { test } from "node:test";
 import { fitParallel, prepareParallel } from "../scripts/knl3/prepare.mjs";
 import { buildPhoto, choose, parse, pixels, verifyKino } from "../scripts/prepare-photo.mjs";
 import { COMMON, PREFIX } from "../src/knl4-framing.js";
+import { displayLearnedCached } from "../src/display-learned.js";
+import { documents, runtime } from "../scripts/pack-web.mjs";
 
 const require = createRequire(import.meta.url);
 const fixture = new URL("../../tests/vectors/web/knl4_257x129.kino", import.meta.url);
@@ -18,6 +20,10 @@ test("decoded pixel storage, Brotli and AVIF require independent opt-ins", () =>
   assert.deepEqual(parse(args), { input: args[0], dir: "new", alt: "", reuse: undefined,
     quick: false, avif: false, overlap: false, publicCache: false, brotli: false });
   assert.equal(parse([...args, "--reuse", "a.kino", "--br"]).reuse, "a.kino");
+  const wide = parse([...args, "--public-cache-wide"]);
+  assert.equal(wide.publicCache, true);
+  assert.equal(wide.wideCache, true);
+  assert.throws(() => parse([...args, "--public-cache", "--public-cache-wide"]));
   assert.equal(parse([...args, "--quick", "--avif"]).quick, true);
   assert.equal(parse([...args, "--overlap", "--quick"]).overlap, true);
   for (const extra of [["--quick", "--reuse", "a.kino"], ["--quick", "--quick"],
@@ -32,9 +38,27 @@ test("reject unsupported photographs and cache sizes before a fit", () => {
   assert.throws(() => pixels(rgba, width, 3, false));
   assert.throws(() => pixels(rgba, 8193, 4, false));
   assert.throws(() => pixels(rgba, 1024, 769, true), /cache limit/);
+  assert.throws(() => pixels(rgba, 2048, 769, true, true), /cache limit/);
+  assert.throws(() => pixels(rgba, 2048, 768, true, true), /RGBA8/);
+  assert.throws(() => pixels(rgba, width, height, false, true), /public asset/);
   assert.throws(() => pixels(rgba, 2048, 1025, false));
   assert.throws(() => pixels(Buffer.alloc(16, 255), 1, 4), /grayscale/);
   assert.throws(() => pixels(Buffer.alloc(16), 1, 4), /opaque/);
+});
+
+test("wide storage is KNL4-only and hints use the correct home slot version", async () => {
+  await assert.rejects(displayLearnedCached(null, "", null, { wideCache: true }), /KNL4/);
+  for (const profile of ["KNL1", "KNL3", "KNA1"])
+    assert.throws(() => runtime(profile, true, true), /KNL4/);
+  assert.throws(() => runtime("KNL4", false, true), /KNL4/);
+  const plan = { width: 1024, height: 768, image: "a.kino", module: "a.js", native: "a.webp",
+    publicCache: true, pixels: "0".repeat(64), alt: "Lake", preloadMiss: true };
+  const small = documents(plan).guard;
+  assert.equal(documents({ ...plan, wideCache: true }).guard, small);
+  assert(small.includes("knl3-srgba8-v1/"));
+  const large = documents({ ...plan, height: 769, wideCache: true }).guard;
+  assert(large.includes("knl3-srgba8-v2/0/"));
+  assert(!large.includes("knl3-srgba8-v1/"));
 });
 
 test("reuse binds a file to every channel of this exact image and its geometry", async () => {

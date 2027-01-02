@@ -50,7 +50,9 @@ async function validate(bytes, fallback, profile) {
   return { width, height, ext, pixels: digest(rgba) };
 }
 
-export function runtime(profile, cache) {
+export function runtime(profile, cache, wideCache = false) {
+  assert(typeof wideCache === "boolean" && (!wideCache || (cache === true && profile === "KNL4")),
+    "wide pixel caching requires a public KNL4 asset");
   const worker = profile === "KNL3" || profile === "KNL4";
   const family = profile === "KNL4" ? "Parallel" : "Learned";
   const api = worker ? "display" + family + (cache ? "Cached" : "Native")
@@ -59,7 +61,7 @@ export function runtime(profile, cache) {
   const source = `import { ${api} ${worker ? ",serve" + family : ""} } from "./display-${file}.js";
     ${worker ? 'if(typeof document==="undefined")serve' + family + '();' : ""}
     export const show=(target,signal)=>${api}(target,target.dataset.kino,null,
-      {priority:"high",signal${worker ? ",workerURL:import.meta.url" : ""}${cache ? ",rgbaSha256:target.dataset.rgba" : ""}});`;
+      {priority:"high",signal${worker ? ",workerURL:import.meta.url" : ""}${cache ? ",rgbaSha256:target.dataset.rgba" : ""}${wideCache ? ",wideCache:true" : ""}});`;
   const { outputFiles } = require("esbuild").buildSync({
     stdin: { contents: source, resolveDir: join(import.meta.dirname, "../src") },
     bundle: true, minify: true, target: "es2022", format: "esm", write: false,
@@ -70,16 +72,18 @@ export function runtime(profile, cache) {
 
 // Check only the public slot's metadata while the module is in flight.
 // The decoder still verifies the actual bytes and digest before display.
-const earlyLookup = `let pending=true;(async()=>{try{
+const earlyLookup = split => `let pending=true;(async()=>{try{
 let h=c.dataset.rgba,r=await caches.match(location.origin+"/.kino-pixels/"+(parseInt(h[0],16)%4),{cacheName:"kino-knl-pixels"});
 r?.body?.cancel().catch(()=>{});
-if(!pending||!c.isConnected||s.signal.aborted||r?.status===200&&r.headers.get("X-Kino-Pixels")==="knl3-srgba8-v1/"+c.width+"/"+c.height+"/"+h)return;
+if(!pending||!c.isConnected||s.signal.aborted||r?.status===200&&r.headers.get("X-Kino-Pixels")==="knl3-srgba8-${split ? "v2/0" : "v1"}/"+c.width+"/"+c.height+"/"+h)return;
 let l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.fetchPriority="high";l.href=c.dataset.kino;document.head.append(l)
 }catch{}})();`;
 
 // Also used by the offline audit to reproduce both generated documents
 // from content identifiers and dimensions, without loading the raster.
-export function documents({ width, height, image, module, native, alt, publicCache, pixels, dark = false, preloadMiss = false }) {
+export function documents({ width, height, image, module, native, alt, publicCache, wideCache = false, pixels, dark = false, preloadMiss = false }) {
+  assert(typeof wideCache === "boolean" && (!wideCache || publicCache === true),
+    "wide pixel caching requires a public asset");
   assert(typeof preloadMiss === "boolean" && (!preloadMiss || publicCache === true),
     "preload on a pixel miss requires --public-cache");
   const background = dark ? ";background:#111" : "";
@@ -99,7 +103,7 @@ export function documents({ width, height, image, module, native, alt, publicCac
 function recover(){if(!c.isConnected)return;if(s)s.abort();let i=new Image(c.width,c.height);i.id=c.id;
 i.alt=c.getAttribute("aria-label")||"";i.fetchPriority="high";i.src="./${native}";c.replaceWith(i)}
 try{s=new AbortController();t=setTimeout(recover,60000);
-${preloadMiss ? earlyLookup : ""}let m=await import("./${module}");${preloadMiss ? "pending=false;" : ""}if(c.isConnected)await m.show(c,s.signal)}
+${preloadMiss ? earlyLookup(wideCache && width * height > 786432) : ""}let m=await import("./${module}");${preloadMiss ? "pending=false;" : ""}if(c.isConnected)await m.show(c,s.signal)}
 catch(e){recover()}finally{clearTimeout(t)}})()`;
   // A decoded-pixel hit must work even when the ordinary HTTP cache was
   // evicted. Eagerly fetching the file would defeat that property.
@@ -115,17 +119,21 @@ catch(e){recover()}finally{clearTimeout(t)}})()`;
 }
 
 export async function packWeb(bytes, fallback, alt,
-  { publicCache = false, brotli = false, forceKino = false, dark = false, preloadMiss = false } = {}) {
+  { publicCache = false, wideCache = false, brotli = false, forceKino = false, dark = false, preloadMiss = false } = {}) {
   assert(typeof alt === "string" && !alt.includes("\0"), "supply alt text, or an empty string for a decorative image");
   const profile = Buffer.from(bytes.subarray(0, 4)).toString("latin1");
   assert(["KNL1", "KNL3", "KNL4", "KNA1"].includes(profile), "expected a KNL1, KNL3, KNL4 or KNA1 file");
   const { width, height, ext, pixels } = await validate(bytes, fallback, profile);
-  assert(!publicCache || (["KNL3", "KNL4"].includes(profile) && width * height <= 786432),
-    "pixel caching requires a public KNL3 or KNL4 asset at or below 3 MiB decoded");
-  const js = runtime(profile, publicCache);
+  if (wideCache) {
+    assert(width * height <= 1572864, "wide pixel cache limit is 1,572,864 pixels");
+  } else {
+    assert(!publicCache || (["KNL3", "KNL4"].includes(profile) && width * height <= 786432),
+      "pixel caching requires a public KNL3 or KNL4 asset at or below 3 MiB decoded");
+  }
+  const js = runtime(profile, publicCache, wideCache);
   const image = asset(bytes, "kino"), module = asset(js, "js"), native = asset(fallback, ext);
   const { plain, enhanced, nativeCSS, kinoCSS, guard } =
-    documents({ width, height, image, module, native, alt, publicCache, pixels, dark, preloadMiss });
+    documents({ width, height, image, module, native, alt, publicCache, wideCache, pixels, dark, preloadMiss });
   const plainBody = Buffer.from(plain), enhancedBody = Buffer.from(enhanced);
   const brHtml = brotliCompressSync(enhancedBody), brScript = brotliCompressSync(js);
   const brPlain = brotliCompressSync(plainBody);
@@ -146,7 +154,7 @@ export async function packWeb(bytes, fallback, alt,
   const assets = Object.fromEntries([...files].map(([name, data]) =>
     [name, { bytes: data.length, sha256: digest(data) }]));
   const report = { profile, width, height, selected, encoding, forceKino, publicCache, dark, totals, assets,
-    ...(preloadMiss && { preloadMiss }),
+    ...(preloadMiss && { preloadMiss }), ...(wideCache && { wideCache }),
     styleHash: "sha256-" + digest(selected === "kino" ? kinoCSS : nativeCSS, "base64"),
     guardHash: selected === "kino" ? "sha256-" + digest(guard, "base64") : undefined };
   return { files, report };
@@ -155,10 +163,12 @@ export async function packWeb(bytes, fallback, alt,
 if (isMain(import.meta)) {
   const [src, native, dir, alt, ...flags] = process.argv.slice(2);
   assert(src && native && dir && alt !== undefined && new Set(flags).size === flags.length &&
-    flags.every(v => ["--public-cache", "--preload-miss", "--br", "--force-kino", "--dark"].includes(v)),
-    "usage: pack-web.mjs FILE.kino FALLBACK NEW_DIRECTORY ALT [--br] [--public-cache [--preload-miss]] [--force-kino] [--dark]");
+    !(flags.includes("--public-cache") && flags.includes("--public-cache-wide")) &&
+    flags.every(v => ["--public-cache", "--public-cache-wide", "--preload-miss", "--br", "--force-kino", "--dark"].includes(v)),
+    "usage: pack-web.mjs FILE.kino FALLBACK NEW_DIRECTORY ALT [--br] [--public-cache | --public-cache-wide] [--preload-miss] [--force-kino] [--dark]");
   const result = await packWeb(await readFile(src), await readFile(native), alt, {
-    publicCache: flags.includes("--public-cache"), brotli: flags.includes("--br"), forceKino: flags.includes("--force-kino"),
+    publicCache: flags.includes("--public-cache") || flags.includes("--public-cache-wide"),
+    wideCache: flags.includes("--public-cache-wide"), brotli: flags.includes("--br"), forceKino: flags.includes("--force-kino"),
     dark: flags.includes("--dark"), preloadMiss: flags.includes("--preload-miss"),
   });
   await mkdir(dir);
