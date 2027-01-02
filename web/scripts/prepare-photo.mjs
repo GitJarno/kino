@@ -17,8 +17,8 @@ import { staticInput } from "./static-input.mjs";
 
 const require = createRequire(import.meta.url);
 const sha256 = b => createHash("sha256").update(b).digest("hex");
-const usage = "usage: prepare-photo.mjs INPUT NEW_DIRECTORY ALT [--br] [--public-cache] [--avif | --overlap] [--quick | --reuse PHOTO.kino]";
-const options = { br: { type: "boolean" }, "public-cache": { type: "boolean" },
+const usage = "usage: prepare-photo.mjs INPUT NEW_DIRECTORY ALT [--br] [--public-cache | --public-cache-wide] [--avif | --overlap] [--quick | --reuse PHOTO.kino]";
+const options = { br: { type: "boolean" }, "public-cache": { type: "boolean" }, "public-cache-wide": { type: "boolean" },
   avif: { type: "boolean" }, overlap: { type: "boolean" }, quick: { type: "boolean" }, reuse: { type: "string" } };
 
 function checkFit({ quick = false, reuse, overlap = false, avif }) {
@@ -32,14 +32,17 @@ export function parse(args) {
   const [input, dir, alt] = positionals;
   assert(positionals.length === 3 && input && dir && !alt.includes("\0") &&
     new Set(flags).size === flags.length && (values.reuse === undefined || values.reuse), usage);
+  assert(!(values["public-cache"] && values["public-cache-wide"]), usage);
   checkFit(values);
   return { input, dir, alt, quick: !!values.quick, reuse: values.reuse, avif: !!values.avif, overlap: !!values.overlap, brotli: !!values.br,
-    publicCache: !!values["public-cache"] };
+    publicCache: !!(values["public-cache"] || values["public-cache-wide"]), ...(values["public-cache-wide"] && { wideCache: true }) };
 }
 
-export function pixels(rgba, width, height, cache) {
+export function pixels(rgba, width, height, cache, wideCache = false) {
   dimensions(width, height);
-  assert(!cache || width * height <= 786432, "public pixel cache limit is 786,432 pixels");
+  assert(typeof wideCache === "boolean" && (!wideCache || cache === true), "wide pixel caching requires a public asset");
+  if (wideCache) assert(width * height <= 1572864, "wide pixel cache limit is 1,572,864 pixels");
+  else assert(!cache || width * height <= 786432, "public pixel cache limit is 786,432 pixels");
   assert(rgba.length === 4 * width * height, "expected sRGB RGBA8");
   let color = false;
   for (let i = 0; i < rgba.length; i += 4) {
@@ -84,7 +87,7 @@ async function nativeOptions(source, avif, sharp) {
 }
 
 export async function buildPhoto(config) {
-  const { input, dir, alt, reuse, avif, publicCache, brotli, quick, overlap } = config;
+  const { input, dir, alt, reuse, avif, publicCache, wideCache = false, brotli, quick, overlap } = config;
   checkFit(config);
   try {
     await lstat(dir);
@@ -99,7 +102,7 @@ export async function buildPhoto(config) {
   const format = staticInput(source, meta, { allowJpeg: true });
   const { width, height } = meta;
   const rgba = await image.toColourspace("srgb").ensureAlpha().raw().toBuffer();
-  pixels(rgba, width, height, publicCache);
+  pixels(rgba, width, height, publicCache, wideCache);
   const expected = { width, height };
   let kino, fitting;
   if (reuse) {
@@ -132,7 +135,7 @@ export async function buildPhoto(config) {
   }
   const plans = [];
   for (const native of natives) {
-    const packed = await packWeb(kino, native.data, alt, { publicCache, preloadMiss: publicCache, brotli });
+    const packed = await packWeb(kino, native.data, alt, { publicCache, wideCache, preloadMiss: publicCache, brotli });
     plans.push({ ...native, ...packed });
   }
   const encoding = brotli ? "br" : "identity";

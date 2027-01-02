@@ -81,7 +81,11 @@ Only opt into `displayParallelCached` or `displayLearnedCached` for
 public immutable images. Provide the expected `rgbaSha256` in trusted
 page metadata. This uses explicit persistent storage even if the image's
 HTTP response tells the browser not to retain it. See the repository's
-`docs/WEB_ASSETS.md` before using it.
+`docs/WEB_ASSETS.md` before using it. For KNL4 photos above 786,432
+pixels and up to 1,572,864 pixels, `wideCache: true` on
+`displayParallelCached` permits using two existing storage slots.
+The four slots still hold up to 12 MiB of decoded pixels in total.
+Large entries can displace two smaller images.
 
 ## A fixed, centered cover slot
 
